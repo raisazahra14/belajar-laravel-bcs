@@ -104,4 +104,54 @@ class StockPredictorTest(unittest.TestCase):
         self.assertEqual(145, result["recommended_restock"])
         self.assertEqual("Mendesak", result["status"])
 
-if __name__ == "__main__": unittest.main()
+    def test_weekly_seasonal_series_selects_holt_winters_and_lowers_holdout_rmse(self):
+        rows = [tx(day, 15 if (59 - day) % 7 < 5 else 3, day + 1) for day in range(59, -1, -1)]
+        result = predict(payload(200, rows), TODAY)
+
+        self.assertTrue(result["prediction_available"])
+        self.assertEqual("machine_learning", result["method"])
+        self.assertEqual("seasonal_exponential_smoothing", result["metrics"]["model"])
+        self.assertEqual(7, result["metrics"]["seasonal_period"])
+        self.assertIn("smoothing_params", result["metrics"])
+
+        backtesting = result["metrics"]["backtesting"]
+        self.assertTrue(backtesting["available"])
+        self.assertEqual("seasonal_exponential_smoothing", backtesting["selected_model"])
+        self.assertEqual(30, backtesting["holdout_days"])
+        self.assertEqual(30, backtesting["train_days"])
+        candidates = backtesting["candidates"]
+        self.assertIn("linear_regression", candidates)
+        self.assertIn("seasonal_exponential_smoothing", candidates)
+        self.assertLess(
+            candidates["seasonal_exponential_smoothing"]["rmse"],
+            candidates["linear_regression"]["rmse"],
+        )
+
+    def test_backtesting_metrics_are_deterministic_and_leak_free(self):
+        rows = [tx(day, 6 + (day % 3), day + 1) for day in range(69, -1, -1)]
+        rows_with_future = rows + [{"id": 999, "quantity": 9999, "date": "2026-09-02T00:00:00"}]
+
+        first = predict(payload(500, rows), TODAY)
+        second = predict(payload(500, rows_with_future), TODAY)
+        self.assertEqual(first, second)
+
+        bt = first["metrics"]["backtesting"]
+        self.assertTrue(bt["available"])
+        for key in ("mape", "window_mape", "rmse", "mae", "actual_total", "predicted_total", "accuracy_grade"):
+            self.assertIn(key, bt)
+        self.assertEqual(30, bt["holdout_days"])
+        self.assertGreater(bt["actual_total"], 0)
+        self.assertLess(bt["mape"], 20.0)
+
+    def test_short_or_cold_start_series_reports_backtesting_unavailable(self):
+        short_rows = [tx(2, 4), tx(1, 3), tx(0, 2)]
+        short_result = predict(payload(20, short_rows), TODAY)
+        self.assertFalse(short_result["metrics"]["backtesting"]["available"])
+        self.assertIn("reason", short_result["metrics"]["backtesting"])
+
+        cold_result = predict(payload(20, estimate=2, lead_time=5), TODAY)
+        self.assertFalse(cold_result["metrics"]["backtesting"]["available"])
+
+
+if __name__ == "__main__":
+    unittest.main()

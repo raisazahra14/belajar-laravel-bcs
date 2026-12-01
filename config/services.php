@@ -73,6 +73,8 @@ return [
             'url' => env('WEBHOOK_PO_URL'),
             'secret' => (string) env('WEBHOOK_PO_SECRET', ''),
             'timeout' => (int) env('WEBHOOK_PO_TIMEOUT', 5),
+            'queue' => env('WEBHOOK_PO_QUEUE', 'default'),
+            'max_attempts' => (int) env('WEBHOOK_PO_MAX_ATTEMPTS', 4),
             'events' => array_values(array_filter(array_map(
                 'trim',
                 explode(',', (string) env('WEBHOOK_PO_EVENTS', 'approved,completed')),

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminIntegrationController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\ApiDocumentationController;
 use App\Http\Controllers\AuthController;
@@ -155,6 +156,17 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:admin')->group(function () {
         Route::get('/admin/system-health', [SystemHealthController::class, 'index'])->name('system-health.index');
         Route::get('/admin/system-health/json', [SystemHealthController::class, 'json'])->name('system-health.json');
+        Route::get('/admin/integrations', [AdminIntegrationController::class, 'index'])->name('admin.integrations.index');
+        Route::post('/admin/integrations/webhooks', [AdminIntegrationController::class, 'storeWebhook'])->name('admin.integrations.webhooks.store');
+        Route::put('/admin/integrations/webhooks/{webhookEndpoint}', [AdminIntegrationController::class, 'updateWebhook'])->name('admin.integrations.webhooks.update');
+        Route::patch('/admin/integrations/webhooks/{webhookEndpoint}/toggle', [AdminIntegrationController::class, 'toggleWebhook'])->name('admin.integrations.webhooks.toggle');
+        Route::delete('/admin/integrations/webhooks/{webhookEndpoint}', [AdminIntegrationController::class, 'destroyWebhook'])->name('admin.integrations.webhooks.destroy');
+        Route::post('/admin/integrations/webhooks/test-env', [AdminIntegrationController::class, 'testEnvWebhook'])->name('admin.integrations.webhooks.test-env');
+        Route::post('/admin/integrations/webhooks/{webhookEndpoint}/test', [AdminIntegrationController::class, 'testWebhook'])->name('admin.integrations.webhooks.test');
+        Route::post('/admin/integrations/deliveries/{webhookDelivery}/retry', [AdminIntegrationController::class, 'retryDelivery'])->name('admin.integrations.deliveries.retry');
+        Route::post('/admin/integrations/tokens', [AdminIntegrationController::class, 'storeToken'])->name('admin.integrations.tokens.store');
+        Route::post('/admin/integrations/tokens/prune', [AdminIntegrationController::class, 'pruneExpiredTokens'])->name('admin.integrations.tokens.prune');
+        Route::delete('/admin/integrations/tokens/{token}', [AdminIntegrationController::class, 'revokeToken'])->name('admin.integrations.tokens.destroy');
         Route::get('/suppliers/{supplier}/edit', [SupplierController::class, 'edit'])->name('suppliers.edit');
         Route::match(['put', 'patch'], '/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
         Route::delete('/suppliers/{supplier}', [SupplierController::class, 'destroy'])->name('suppliers.destroy');

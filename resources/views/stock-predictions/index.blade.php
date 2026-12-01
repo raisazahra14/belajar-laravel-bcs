@@ -64,14 +64,88 @@
                 </small>
             @endif
         </td>
-        <td class="text-right">{{ $ui['confidence'] === null ? '—' : $ui['confidence_label'] }}</td>
+        <td class="text-right">
+            {{ $ui['confidence'] === null ? '—' : $ui['confidence_label'] }}
+            @if(!empty($ui['backtesting']['available']))
+                <small class="d-block text-muted" title="Evaluasi backtesting historis ({{ $ui['backtesting']['holdout_days'] }} hari)">
+                    MAPE {{ $ui['backtesting']['mape_label'] }} · RMSE {{ $ui['backtesting']['rmse_label'] }}
+                </small>
+            @endif
+            @if(($ui['model_key'] ?? '') === 'seasonal_exponential_smoothing')
+                <span class="badge bg-info text-dark mt-1" style="font-size: 0.65rem;">Musiman 7h</span>
+            @endif
+        </td>
         <td>@if($ui['process_label'])<x-ui.badge variant="{{ $ui['process_variant'] }}">{{ $ui['process_label'] }}</x-ui.badge>@else<span class="text-muted">—</span>@endif</td>
         <td><div class="prediction-row-actions"><button class="btn btn-sm btn-outline-secondary prediction-detail-toggle" type="button" aria-expanded="{{ $isFocused ? 'true' : 'false' }}" aria-controls="prediction-detail-{{ $prediction->id }}">Detail</button>@can('approve-restock')@if($prediction->recommended_restock > 0)<a href="{{ route('purchase-orders.create', ['from_prediction' => $prediction->id]) }}" class="btn btn-sm btn-primary text-nowrap" title="1-Click Create PO otomatis dengan vendor SLA terbaik dan kuantitas optimal"><i class="ti-shopping-cart me-1"></i> 1-Click Create PO</a>@endif @endcan @can('run-stock-prediction')<form method="POST" action="{{ route('stock-predictions.analyze',$prediction->barang) }}">@csrf<x-ui.button type="submit" size="sm" variant="outline-primary" :disabled="in_array($process?->status, ['waiting','processing'], true)">Analisis Ulang</x-ui.button></form>@endcan</div></td>
     </tr>
     <tr id="prediction-detail-{{ $prediction->id }}" class="prediction-detail-row"{{ $isFocused ? '' : ' hidden' }}><td colspan="8"><section aria-label="Detail prediksi {{ $prediction->barang->nama_barang }}">
         <div class="prediction-detail-heading"><div><span class="section-eyebrow">Dasar analisis</span><h3>{{ $prediction->barang->nama_barang }}</h3></div><button class="prediction-detail-close" type="button" aria-label="Tutup detail {{ $prediction->barang->nama_barang }}"><i class="ti-close"></i></button></div>
-        <div class="prediction-detail-metrics"><div><span>Metode</span><strong>{{ $ui['method_label'] }}</strong><small>Teknis: <code>{{ $ui['technical_method'] }}</code></small></div><div><span>Kebutuhan 30 hari</span><strong>{{ $ui['available'] && $prediction->predicted_30_day_need !== null ? number_format((float)$prediction->predicted_30_day_need, 2, ',', '.').' '.$prediction->barang->satuan : 'Belum tersedia' }}</strong></div><div><span>Jumlah histori</span><strong>{{ $summary['out_transaction_count'] ?? 0 }} transaksi OUT</strong><small>{{ $summary['out_transaction_days'] ?? 0 }} hari transaksi; rentang {{ $summary['history_days'] ?? 0 }} hari</small></div><div><span>Batas aman</span><strong>{{ $prediction->safety_stock === null ? 'Belum tersedia' : $prediction->safety_stock.' '.$prediction->barang->satuan }}</strong></div><div><span>PO terbuka</span><strong>{{ $summary['incoming_po_stock'] ?? 0 }} {{ $prediction->barang->satuan }}</strong><small>{{ $summary['open_po_count'] ?? 0 }} PO aktif · Efektif {{ $summary['effective_stock'] ?? $prediction->current_stock }}</small></div><div><span>Waktu analisis</span><strong>{{ $ui['analyzed_at'] }} WIB</strong></div></div>
+        <div class="prediction-detail-metrics"><div><span>Metode</span><strong>{{ $ui['method_label'] }}</strong><small>Model: <code>{{ $ui['model_key'] }}</code></small></div><div><span>Kebutuhan 30 hari</span><strong>{{ $ui['available'] && $prediction->predicted_30_day_need !== null ? number_format((float)$prediction->predicted_30_day_need, 2, ',', '.').' '.$prediction->barang->satuan : 'Belum tersedia' }}</strong></div><div><span>Jumlah histori</span><strong>{{ $summary['out_transaction_count'] ?? 0 }} transaksi OUT</strong><small>{{ $summary['out_transaction_days'] ?? 0 }} hari transaksi; rentang {{ $summary['history_days'] ?? 0 }} hari</small></div><div><span>Batas aman</span><strong>{{ $prediction->safety_stock === null ? 'Belum tersedia' : $prediction->safety_stock.' '.$prediction->barang->satuan }}</strong></div><div><span>PO terbuka</span><strong>{{ $summary['incoming_po_stock'] ?? 0 }} {{ $prediction->barang->satuan }}</strong><small>{{ $summary['open_po_count'] ?? 0 }} PO aktif · Efektif {{ $summary['effective_stock'] ?? $prediction->current_stock }}</small></div><div><span>Waktu analisis</span><strong>{{ $ui['analyzed_at'] }} WIB</strong></div></div>
         <div class="prediction-confidence"><div><span>Tingkat keyakinan data</span><strong>{{ $ui['confidence_label'] }}</strong></div><div class="progress" role="progressbar" aria-label="Tingkat keyakinan data" aria-valuemin="0" aria-valuemax="100" @if($ui['confidence'] !== null) aria-valuenow="{{ $ui['confidence'] }}" @endif><div class="progress-bar" style="width: {{ $ui['confidence'] ?? 0 }}%"></div></div><small>Kualitas data yang digunakan dalam analisis, bukan probabilitas prediksi akan terjadi.</small></div>
+        @php($bt = $ui['backtesting'] ?? ['available' => false])
+        <div class="p-3 mb-3 rounded border bg-white" data-backtesting-panel>
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                <div>
+                    <span class="text-uppercase small fw-bold text-primary d-block">Evaluasi Backtesting Otomatis (Holdout Historis)</span>
+                    @if($bt['available'])
+                        <small class="text-muted">Uji mundur {{ $bt['holdout_days'] }} hari terakhir terhadap {{ $bt['train_days'] }} hari data latih · Model aktif: <strong>{{ $ui['model_label'] }}</strong></small>
+                    @else
+                        <small class="text-muted">{{ $bt['reason'] ?? 'Backtesting belum tersedia.' }}</small>
+                    @endif
+                </div>
+                @if($bt['available'])
+                    <x-ui.badge :variant="$bt['accuracy_variant']">Akurasi {{ $bt['accuracy_grade'] }}</x-ui.badge>
+                @endif
+            </div>
+            @if($bt['available'])
+                <div class="row g-2 small">
+                    <div class="col-sm-3">
+                        <div class="p-2 rounded bg-light border">
+                            <span class="text-muted d-block">MAPE (Horizon)</span>
+                            <strong>{{ $bt['mape_label'] }}</strong>
+                        </div>
+                    </div>
+                    <div class="col-sm-3">
+                        <div class="p-2 rounded bg-light border">
+                            <span class="text-muted d-block">RMSE Harian</span>
+                            <strong>{{ $bt['rmse_label'] }} unit</strong>
+                        </div>
+                    </div>
+                    <div class="col-sm-3">
+                        <div class="p-2 rounded bg-light border">
+                            <span class="text-muted d-block">MAE Harian</span>
+                            <strong>{{ $bt['mae_label'] }} unit</strong>
+                        </div>
+                    </div>
+                    <div class="col-sm-3">
+                        <div class="p-2 rounded bg-light border">
+                            <span class="text-muted d-block">Aktual vs Prediksi Holdout</span>
+                            <strong>{{ number_format((float) ($bt['actual_total'] ?? 0), 1, ',', '.') }} vs {{ number_format((float) ($bt['predicted_total'] ?? 0), 1, ',', '.') }} {{ $prediction->barang->satuan }}</strong>
+                        </div>
+                    </div>
+                </div>
+                @if(count($bt['candidates'] ?? []) > 1)
+                    <div class="table-responsive mt-2">
+                        <table class="table table-sm table-bordered mb-0 small">
+                            <thead class="table-light">
+                                <tr><th>Kandidat Model</th><th class="text-end">MAPE</th><th class="text-end">RMSE</th><th class="text-end">MAE</th><th>Status</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach($bt['candidates'] as $cand)
+                                    <tr>
+                                        <td>{{ $cand['label'] }}</td>
+                                        <td class="text-end">{{ $cand['mape_label'] }}</td>
+                                        <td class="text-end">{{ $cand['rmse_label'] }}</td>
+                                        <td class="text-end">{{ $cand['mae_label'] }}</td>
+                                        <td>@if($cand['selected'])<x-ui.badge variant="success">Terpilih</x-ui.badge>@else<span class="text-muted">Pembanding</span>@endif</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            @endif
+        </div>
         @if($ui['available'] && $ui['depletion_date'])
         <div class="prediction-date-flow" aria-label="Linimasa prediksi stok"><div><span class="prediction-date-dot"></span><small>Hari ini</small><strong>{{ today(config('app.display_timezone'))->format('d/m/Y') }}</strong></div><div class="prediction-date-line"></div><div><span class="prediction-date-dot warning"></span><small>Disarankan restock</small><strong>{{ $ui['restock_date']?->format('d/m/Y') ?? 'Belum tersedia' }}</strong></div><div class="prediction-date-line"></div><div><span class="prediction-date-dot danger"></span><small>Perkiraan habis</small><strong>{{ $ui['depletion_date']->format('d/m/Y') }}</strong></div></div>
         @if($ui['depletion_is_past'])<p class="prediction-urgent-note"><i class="ti-alert"></i> Tanggal perkiraan habis telah terlewati. Tinjau stok dan lakukan analisis ulang.</p>@endif

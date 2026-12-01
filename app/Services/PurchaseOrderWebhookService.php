@@ -4,8 +4,11 @@ namespace App\Services;
 
 use App\Enums\PurchaseOrderStatus;
 use App\Http\Controllers\Controller;
+use App\Jobs\SendPurchaseOrderWebhook;
 use App\Models\PurchaseOrder;
 use App\Models\User;
+use App\Models\WebhookDelivery;
+use App\Models\WebhookEndpoint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -51,8 +54,8 @@ class PurchaseOrderWebhookService
             'metadata' => $metadata,
         ];
 
-        DB::afterCommit(function () use ($snapshot, $to): void {
-            $this->sendTransitionWebhook($snapshot, $to);
+        DB::afterCommit(function () use ($poId, $snapshot, $to): void {
+            $this->enqueueTransitionWebhooks($poId, $snapshot, $to);
         });
     }
 
@@ -87,9 +90,315 @@ class PurchaseOrderWebhookService
     }
 
     /**
-     * Periksa apakah webhook outbound aktif dan status tujuan termasuk dalam daftar event terkonfigurasi.
+     * Periksa apakah ada target webhook aktif (database atau .env) untuk status tujuan.
      */
     public function shouldDispatchForStatus(PurchaseOrderStatus $to): bool
+    {
+        if ($this->envTargetMatchesStatus($to)) {
+            return true;
+        }
+
+        return WebhookEndpoint::query()
+            ->active()
+            ->get(['id', 'events'])
+            ->contains(fn (WebhookEndpoint $endpoint): bool => $endpoint->matchesEvent($to->value));
+    }
+
+    /**
+     * Eksekusi pengiriman HTTP POST untuk satu record WebhookDelivery beserta pencatatan hasil & durasi.
+     */
+    public function deliver(WebhookDelivery $delivery): bool
+    {
+        $endpoint = $delivery->relationLoaded('endpoint')
+            ? $delivery->endpoint
+            : $delivery->endpoint()->first();
+
+        $url = trim((string) ($endpoint?->url ?: $delivery->target_url));
+        if ($url === '') {
+            $delivery->update([
+                'attempts' => (int) $delivery->attempts + 1,
+                'status' => WebhookDelivery::STATUS_FAILED,
+                'last_attempted_at' => now(),
+                'error_message' => 'URL tujuan webhook kosong.',
+            ]);
+
+            return false;
+        }
+
+        $secret = $delivery->webhook_endpoint_id !== null
+            ? (string) ($endpoint?->secret ?? '')
+            : (string) config('services.webhooks.purchase_order.secret', '');
+        $timeout = $endpoint !== null
+            ? max(1, (int) $endpoint->timeout_seconds)
+            : max(1, (int) config('services.webhooks.purchase_order.timeout', 5));
+
+        $payload = is_array($delivery->payload) ? $delivery->payload : [];
+        $payloadJson = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (! is_string($payloadJson)) {
+            $delivery->update([
+                'attempts' => (int) $delivery->attempts + 1,
+                'status' => WebhookDelivery::STATUS_FAILED,
+                'last_attempted_at' => now(),
+                'error_message' => 'Gagal melakukan serialisasi JSON payload webhook.',
+            ]);
+
+            return false;
+        }
+
+        $unixTimestamp = now()->timestamp;
+        $headers = [
+            'Accept' => 'application/json',
+            'Content-Type' => 'application/json',
+            'User-Agent' => 'LogistikKu-Webhook/1.0',
+            'X-API-Version' => Controller::API_VERSION,
+            'X-LogistikKu-Event' => (string) $delivery->event,
+            'X-LogistikKu-Delivery' => (string) $delivery->delivery_uuid,
+            'X-LogistikKu-Timestamp' => (string) $unixTimestamp,
+            'X-LogistikKu-Signature' => self::computeSignature($payloadJson, $secret, $unixTimestamp),
+        ];
+
+        $startedAt = microtime(true);
+        $nextAttempt = (int) $delivery->attempts + 1;
+        $now = now();
+
+        try {
+            $response = Http::timeout($timeout)
+                ->withHeaders($headers)
+                ->withBody($payloadJson, 'application/json')
+                ->post($url);
+
+            $durationMs = max(0, (int) round((microtime(true) - $startedAt) * 1000));
+            $statusCode = $response->status();
+            $bodySnippet = $this->truncateText($response->body());
+
+            if ($response->successful()) {
+                $delivery->update([
+                    'status' => WebhookDelivery::STATUS_SUCCEEDED,
+                    'attempts' => $nextAttempt,
+                    'http_status' => $statusCode,
+                    'duration_ms' => $durationMs,
+                    'response_body' => $bodySnippet,
+                    'error_message' => null,
+                    'last_attempted_at' => $now,
+                    'next_retry_at' => null,
+                    'delivered_at' => $now,
+                ]);
+
+                $endpoint?->update([
+                    'last_triggered_at' => $now,
+                    'last_status_code' => $statusCode,
+                ]);
+
+                return true;
+            }
+
+            $delivery->update([
+                'attempts' => $nextAttempt,
+                'http_status' => $statusCode,
+                'duration_ms' => $durationMs,
+                'response_body' => $bodySnippet,
+                'error_message' => "Endpoint mengembalikan HTTP {$statusCode}.",
+                'last_attempted_at' => $now,
+            ]);
+
+            $endpoint?->update([
+                'last_triggered_at' => $now,
+                'last_status_code' => $statusCode,
+            ]);
+
+            Log::warning('Pengiriman outbound webhook Purchase Order mengembalikan status non-2xx.', [
+                'event' => $delivery->event,
+                'delivery_id' => $delivery->delivery_uuid,
+                'nomor_po' => data_get($payload, 'data.nomor_po'),
+                'status_code' => $statusCode,
+                'attempt' => $nextAttempt,
+            ]);
+
+            return false;
+        } catch (Throwable $exception) {
+            $durationMs = max(0, (int) round((microtime(true) - $startedAt) * 1000));
+
+            $delivery->update([
+                'attempts' => $nextAttempt,
+                'http_status' => null,
+                'duration_ms' => $durationMs,
+                'response_body' => null,
+                'error_message' => $this->truncateText($exception->getMessage()),
+                'last_attempted_at' => $now,
+            ]);
+
+            $endpoint?->update([
+                'last_triggered_at' => $now,
+                'last_status_code' => null,
+            ]);
+
+            Log::warning('Pengiriman outbound webhook Purchase Order gagal dihubungi.', [
+                'event' => $delivery->event,
+                'delivery_id' => $delivery->delivery_uuid,
+                'nomor_po' => data_get($payload, 'data.nomor_po'),
+                'error' => $exception->getMessage(),
+                'attempt' => $nextAttempt,
+            ]);
+
+            return false;
+        }
+    }
+
+    /**
+     * Kirim uji ping webhook secara sinkron untuk endpoint terdaftar di database.
+     */
+    public function sendTestWebhook(WebhookEndpoint $endpoint, User $actor): WebhookDelivery
+    {
+        $delivery = $this->createDelivery(
+            endpoint: $endpoint,
+            targetUrl: $endpoint->url,
+            purchaseOrderId: null,
+            eventName: 'webhook.test',
+            data: $this->testPayloadData($actor),
+            maxAttempts: 1,
+        );
+
+        SendPurchaseOrderWebhook::dispatchSync($delivery->id);
+
+        return $delivery->fresh() ?? $delivery;
+    }
+
+    /**
+     * Kirim uji ping webhook secara sinkron untuk konfigurasi bawaan .env (WEBHOOK_PO_URL).
+     */
+    public function sendEnvTestWebhook(User $actor): ?WebhookDelivery
+    {
+        $url = trim((string) config('services.webhooks.purchase_order.url', ''));
+        if ($url === '') {
+            return null;
+        }
+
+        $delivery = $this->createDelivery(
+            endpoint: null,
+            targetUrl: $url,
+            purchaseOrderId: null,
+            eventName: 'webhook.test',
+            data: $this->testPayloadData($actor),
+            maxAttempts: 1,
+        );
+
+        SendPurchaseOrderWebhook::dispatchSync($delivery->id);
+
+        return $delivery->fresh() ?? $delivery;
+    }
+
+    /**
+     * Antrekan ulang pengiriman webhook yang gagal atau menunggu retry.
+     */
+    public function retryDelivery(WebhookDelivery $delivery): WebhookDelivery
+    {
+        $delivery->update([
+            'status' => WebhookDelivery::STATUS_PENDING,
+            'max_attempts' => max((int) $delivery->max_attempts, (int) $delivery->attempts + 1),
+            'next_retry_at' => null,
+            'error_message' => null,
+        ]);
+
+        SendPurchaseOrderWebhook::dispatch($delivery->id)->onQueue($this->queueName());
+
+        return $delivery->fresh() ?? $delivery;
+    }
+
+    /**
+     * Buat record WebhookDelivery dan antrekan job pengiriman asinkron untuk seluruh target cocok.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function enqueueTransitionWebhooks(int $purchaseOrderId, array $data, PurchaseOrderStatus $to): void
+    {
+        $eventName = "purchase_order.{$to->value}";
+        $endpoints = WebhookEndpoint::query()
+            ->active()
+            ->get()
+            ->filter(fn (WebhookEndpoint $endpoint): bool => $endpoint->matchesEvent($to->value))
+            ->values();
+
+        $registeredUrls = $endpoints
+            ->map(fn (WebhookEndpoint $endpoint): string => $this->normalizeUrl($endpoint->url))
+            ->all();
+
+        foreach ($endpoints as $endpoint) {
+            try {
+                $delivery = $this->createDelivery(
+                    endpoint: $endpoint,
+                    targetUrl: $endpoint->url,
+                    purchaseOrderId: $purchaseOrderId,
+                    eventName: $eventName,
+                    data: $data,
+                    maxAttempts: max(1, (int) $endpoint->max_attempts),
+                );
+
+                SendPurchaseOrderWebhook::dispatch($delivery->id)->onQueue($this->queueName());
+            } catch (Throwable $exception) {
+                Log::warning('Gagal menjadwalkan job webhook Purchase Order untuk endpoint.', [
+                    'endpoint_id' => $endpoint->id,
+                    'event' => $eventName,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
+        }
+
+        if ($this->envTargetMatchesStatus($to)) {
+            $envUrl = trim((string) config('services.webhooks.purchase_order.url', ''));
+            if (! in_array($this->normalizeUrl($envUrl), $registeredUrls, true)) {
+                try {
+                    $delivery = $this->createDelivery(
+                        endpoint: null,
+                        targetUrl: $envUrl,
+                        purchaseOrderId: $purchaseOrderId,
+                        eventName: $eventName,
+                        data: $data,
+                        maxAttempts: max(1, (int) config('services.webhooks.purchase_order.max_attempts', 4)),
+                    );
+
+                    SendPurchaseOrderWebhook::dispatch($delivery->id)->onQueue($this->queueName());
+                } catch (Throwable $exception) {
+                    Log::warning('Gagal menjadwalkan job webhook Purchase Order untuk URL bawaan env.', [
+                        'event' => $eventName,
+                        'error' => $exception->getMessage(),
+                    ]);
+                }
+            }
+        }
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function createDelivery(
+        ?WebhookEndpoint $endpoint,
+        string $targetUrl,
+        ?int $purchaseOrderId,
+        string $eventName,
+        array $data,
+        int $maxAttempts,
+    ): WebhookDelivery {
+        $deliveryId = (string) Str::uuid();
+        $payload = [
+            'event' => $eventName,
+            'delivery_id' => $deliveryId,
+            'timestamp' => now()->toIso8601String(),
+            'version' => Controller::API_VERSION,
+            'data' => $data,
+        ];
+
+        return WebhookDelivery::create([
+            'delivery_uuid' => $deliveryId,
+            'webhook_endpoint_id' => $endpoint?->id,
+            'purchase_order_id' => $purchaseOrderId,
+            'event' => $eventName,
+            'target_url' => $targetUrl,
+            'status' => WebhookDelivery::STATUS_PENDING,
+            'attempts' => 0,
+            'max_attempts' => max(1, $maxAttempts),
+            'payload' => $payload,
+        ]);
+    }
+
+    private function envTargetMatchesStatus(PurchaseOrderStatus $to): bool
     {
         $url = trim((string) config('services.webhooks.purchase_order.url', ''));
         if ($url === '') {
@@ -109,69 +418,38 @@ class PurchaseOrderWebhookService
         return in_array('*', $normalized, true) || in_array($to->value, $normalized, true);
     }
 
-    /**
-     * Kirim HTTP POST webhook bertanda tangan HMAC-SHA256 ke endpoint eksternal.
-     *
-     * @param  array<string, mixed>  $data
-     */
-    private function sendTransitionWebhook(array $data, PurchaseOrderStatus $to): void
+    private function queueName(): string
     {
-        $url = trim((string) config('services.webhooks.purchase_order.url', ''));
-        if ($url === '') {
-            return;
+        $queue = trim((string) config('services.webhooks.purchase_order.queue', 'default'));
+
+        return $queue !== '' ? $queue : 'default';
+    }
+
+    private function normalizeUrl(string $url): string
+    {
+        return rtrim(strtolower(trim($url)), '/');
+    }
+
+    private function truncateText(?string $value, int $limit = 2000): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
         }
 
-        $secret = (string) config('services.webhooks.purchase_order.secret', '');
-        $timeout = max(1, (int) config('services.webhooks.purchase_order.timeout', 5));
-        $eventName = "purchase_order.{$to->value}";
-        $deliveryId = (string) Str::uuid();
-        $unixTimestamp = now()->timestamp;
+        return mb_strlen($value) > $limit ? mb_substr($value, 0, $limit).'…' : $value;
+    }
 
-        $payload = [
-            'event' => $eventName,
-            'delivery_id' => $deliveryId,
-            'timestamp' => now()->toIso8601String(),
-            'version' => Controller::API_VERSION,
-            'data' => $data,
+    /** @return array<string, mixed> */
+    private function testPayloadData(User $actor): array
+    {
+        return [
+            'message' => 'Uji koneksi outbound webhook LogistikKu berhasil dikirim.',
+            'tested_at' => now()->toIso8601String(),
+            'actor' => [
+                'id' => (int) $actor->id,
+                'name' => $actor->name,
+                'role' => $actor->role,
+            ],
         ];
-
-        $payloadJson = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        if (! is_string($payloadJson)) {
-            return;
-        }
-
-        $headers = [
-            'Accept' => 'application/json',
-            'Content-Type' => 'application/json',
-            'User-Agent' => 'LogistikKu-Webhook/1.0',
-            'X-API-Version' => Controller::API_VERSION,
-            'X-LogistikKu-Event' => $eventName,
-            'X-LogistikKu-Delivery' => $deliveryId,
-            'X-LogistikKu-Timestamp' => (string) $unixTimestamp,
-            'X-LogistikKu-Signature' => self::computeSignature($payloadJson, $secret, $unixTimestamp),
-        ];
-
-        try {
-            $response = Http::timeout($timeout)
-                ->withHeaders($headers)
-                ->withBody($payloadJson, 'application/json')
-                ->post($url);
-
-            if ($response->failed()) {
-                Log::warning('Pengiriman outbound webhook Purchase Order mengembalikan status non-2xx.', [
-                    'event' => $eventName,
-                    'delivery_id' => $deliveryId,
-                    'nomor_po' => $data['nomor_po'] ?? null,
-                    'status_code' => $response->status(),
-                ]);
-            }
-        } catch (Throwable $exception) {
-            Log::warning('Pengiriman outbound webhook Purchase Order gagal dihubungi.', [
-                'event' => $eventName,
-                'delivery_id' => $deliveryId,
-                'nomor_po' => $data['nomor_po'] ?? null,
-                'error' => $exception->getMessage(),
-            ]);
-        }
     }
 }

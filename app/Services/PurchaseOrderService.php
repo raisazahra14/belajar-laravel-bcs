@@ -920,7 +920,7 @@ class PurchaseOrderService
     public function getProcurementKpis(): array
     {
         $startOfMonth = now()->startOfMonth()->toDateString();
-        $endOfMonth = now()->endOfMonth()->toDateString();
+        $nextMonthStart = now()->startOfMonth()->addMonth()->toDateString();
         $today = today()->toDateString();
 
         $poStats = DB::table('purchase_orders')
@@ -930,7 +930,7 @@ class PurchaseOrderService
                 COUNT(CASE WHEN status = ? THEN 1 END) as partially_received,
                 COUNT(CASE WHEN status = ? THEN 1 END) as completed,
                 COUNT(CASE WHEN status IN (?, ?) AND estimasi_tiba IS NOT NULL AND estimasi_tiba < ? THEN 1 END) as overdue,
-                COALESCE(SUM(CASE WHEN status IN (?, ?, ?) AND tanggal_pesan BETWEEN ? AND ? THEN total_biaya ELSE 0 END), 0) as monthly_spend
+                COALESCE(SUM(CASE WHEN status IN (?, ?, ?) AND tanggal_pesan >= ? AND tanggal_pesan < ? THEN total_biaya ELSE 0 END), 0) as monthly_spend
             ', [
                 PurchaseOrderStatus::PENDING_APPROVAL->value,
                 PurchaseOrderStatus::APPROVED->value,
@@ -943,7 +943,7 @@ class PurchaseOrderService
                 PurchaseOrderStatus::PARTIALLY_RECEIVED->value,
                 PurchaseOrderStatus::COMPLETED->value,
                 $startOfMonth,
-                $endOfMonth,
+                $nextMonthStart,
             ])
             ->first();
 

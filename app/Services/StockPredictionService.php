@@ -322,7 +322,15 @@ class StockPredictionService
             'reason' => $reason,
             'analysis_status' => $available ? 'completed_with_fallback' : 'missing_input',
             'message' => $reason,
-            'metrics' => $available ? ['daily_demand' => round($dailyRate, 4), 'calendar_days' => $historyDays] : null,
+            'metrics' => $available ? [
+                'daily_demand' => round($dailyRate, 4),
+                'calendar_days' => $historyDays,
+                'model' => $method,
+                'backtesting' => [
+                    'available' => false,
+                    'reason' => 'Backtesting memerlukan engine Python ML.',
+                ],
+            ] : null,
             'requires_review' => ! $available,
             'anomaly_reason' => null,
             'analyzed_at' => now()->toIso8601String(),
