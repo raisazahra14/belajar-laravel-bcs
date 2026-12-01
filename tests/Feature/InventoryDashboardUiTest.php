@@ -137,6 +137,56 @@ class InventoryDashboardUiTest extends TestCase
             ->assertSee('Lihat data aktivitas dalam bentuk tabel');
     }
 
+    public function test_activity_endpoint_and_dashboard_view_include_per_item_breakdown_and_exclude_non_operational_mutations(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $barangA = $this->barang(['kode_barang' => 'BRG-ACT-01', 'nama_barang' => 'Kertas HVS A4']);
+        $barangB = $this->barang(['kode_barang' => 'BRG-ACT-02', 'nama_barang' => 'Kardus Packing']);
+        $deletedBarang = $this->barang(['kode_barang' => 'BRG-ACT-99', 'nama_barang' => 'Barang Arsip Lama']);
+
+        $this->transaction($barangA, 'masuk', 15, '2026-09-03 02:00:00');
+        $this->transaction($barangB, 'keluar', 6, '2026-09-03 03:00:00');
+        $this->transaction($deletedBarang, 'keluar', 4, '2026-09-01 02:00:00');
+        $deletedBarang->delete();
+
+        $transfer = new StokTransaction([
+            'barang_id' => $barangA->id,
+            'jenis' => 'keluar',
+            'mutation_type' => StokTransaction::MUTATION_TRANSFER,
+            'jumlah' => 50,
+        ]);
+        $transfer->timestamps = false;
+        $transfer->created_at = Carbon::parse('2026-09-02 02:00:00', 'UTC');
+        $transfer->updated_at = Carbon::parse('2026-09-02 02:00:00', 'UTC');
+        $transfer->save();
+
+        $json = $this->actingAs($admin)->getJson(route('barang.dashboard.activity', ['period' => 7]));
+        $json->assertOk()
+            ->assertJsonPath('totals.masuk', 15)
+            ->assertJsonPath('totals.keluar', 10)
+            ->assertJsonPath('total_item_rows', 3)
+            ->assertJsonCount(3, 'item_rows')
+            ->assertJsonPath('item_rows.0.date', '2026-09-03')
+            ->assertJsonPath('item_rows.0.kode_barang', 'BRG-ACT-01')
+            ->assertJsonPath('item_rows.0.nama_barang', 'Kertas HVS A4')
+            ->assertJsonPath('item_rows.0.url', route('barang.show', $barangA->id, false))
+            ->assertJsonPath('item_rows.0.masuk', 15)
+            ->assertJsonPath('item_rows.1.date', '2026-09-03')
+            ->assertJsonPath('item_rows.1.nama_barang', 'Kardus Packing')
+            ->assertJsonPath('item_rows.1.keluar', 6)
+            ->assertJsonPath('item_rows.2.date', '2026-09-01')
+            ->assertJsonPath('item_rows.2.nama_barang', 'Barang Arsip Lama')
+            ->assertJsonPath('item_rows.2.url', null)
+            ->assertJsonPath('item_rows.2.keluar', 4);
+
+        $page = $this->actingAs($admin)->get(route('barang.index'));
+        $page->assertOk()
+            ->assertSee('<th>Nama Barang</th>', false)
+            ->assertSee('Kertas HVS A4')
+            ->assertSee('Kardus Packing')
+            ->assertSee('Barang Arsip Lama');
+    }
+
     public function test_attention_only_uses_active_statuses_and_is_ordered_by_priority(): void
     {
         $admin = User::factory()->create(['role' => 'admin']);

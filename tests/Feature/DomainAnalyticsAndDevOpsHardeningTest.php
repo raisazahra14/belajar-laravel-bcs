@@ -28,6 +28,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class DomainAnalyticsAndDevOpsHardeningTest extends TestCase
@@ -616,5 +617,55 @@ class DomainAnalyticsAndDevOpsHardeningTest extends TestCase
 
         $this->assertIsString($dockerfile);
         $this->assertStringContainsString('FROM php:8.3-fpm-bookworm', $dockerfile);
+    }
+
+    public function test_system_health_detects_windows_non_venv_layout_and_storage_readiness(): void
+    {
+        $tempRoot = storage_path('framework/testing/health-win-'.uniqid());
+        $originalPython = config('services.document_checker.python_executable');
+
+        try {
+            $pythonDir = $tempRoot.DIRECTORY_SEPARATOR.'python310';
+            $sitePackages = $pythonDir.DIRECTORY_SEPARATOR.'Lib'.DIRECTORY_SEPARATOR.'site-packages';
+            File::ensureDirectoryExists($sitePackages);
+            foreach (['numpy', 'sklearn', 'cv2', 'pymupdf', 'pytesseract'] as $pkg) {
+                File::ensureDirectoryExists($sitePackages.DIRECTORY_SEPARATOR.$pkg);
+            }
+            $fakePythonExe = $pythonDir.DIRECTORY_SEPARATOR.'python.exe';
+            File::put($fakePythonExe, '');
+
+            config(['services.document_checker.python_executable' => $fakePythonExe]);
+
+            $healthService = app(SystemHealthService::class);
+            $pythonHealth = $healthService->checkPythonRuntime(false);
+
+            $this->assertSame('healthy', $pythonHealth['status']);
+            $this->assertTrue($pythonHealth['metrics']['executable_ready']);
+            $this->assertSame([
+                'numpy' => true,
+                'sklearn' => true,
+                'cv2' => true,
+                'pymupdf' => true,
+                'pytesseract' => true,
+            ], $pythonHealth['metrics']['packages']);
+
+            Storage::fake('local');
+            Storage::fake('public');
+
+            $storageHealth = $healthService->checkStorageReadiness();
+            $this->assertTrue($storageHealth['metrics']['local_disk_writable']);
+            $this->assertTrue($storageHealth['metrics']['public_disk_writable']);
+
+            if ($storageHealth['metrics']['storage_symlink_ready']) {
+                $this->assertSame('healthy', $storageHealth['status']);
+                $this->assertStringContainsString('Local & Public Writable', $storageHealth['summary']);
+            } else {
+                $this->assertSame('warning', $storageHealth['status']);
+                $this->assertStringContainsString('Symlink Public Belum Terhubung', $storageHealth['summary']);
+            }
+        } finally {
+            config(['services.document_checker.python_executable' => $originalPython]);
+            File::deleteDirectory($tempRoot);
+        }
     }
 }

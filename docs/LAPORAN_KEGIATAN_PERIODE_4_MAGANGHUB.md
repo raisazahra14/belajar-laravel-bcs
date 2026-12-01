@@ -13,6 +13,7 @@
 - **Acuan Roadmap Teknis**: GitHub Issue `#12` — *Arsitektur RESTful API, Integrasi Endpoint Internal, Pengujian Postman & Dokumentasi OpenAPI*
 - **Status Capaian Saat Ini *(per 24 November 2026)***: **Minggu 1–4 (Materi 1–4), Hardening Fase 4–6, & Ekspansi API 100% SELESAI & TERVERIFIKASI** (`579 Automated Tests PASS`, `6.563 Assertions`, `OpenAPI 3.0.3 Valid (19 Paths / 26 Operasi; 24 Rute Laravel)`, `Outbound Webhook HMAC-SHA256`, `Newman CLI CI`, `Laravel Pint PASSED`, `route:cache READY`)
 - **Sifat Dokumen**: **Final Report Document Periode 4** (Menyajikan seluruh rangkaian hasil perancangan arsitektur, realisasi endpoint `/api/v1`, keamanan & koleksi Postman, portal Swagger UI `/docs/api`, spesifikasi OpenAPI 3.0.3, dan panduan integrasi pengembang).
+- **Adendum Pembaruan *(per 1 Desember 2026)***: Penambahan **Bagian 5** yang mendokumentasikan arsitektur observabilitas, rumus skoring bobot `SystemHealthService::checkAll()`, matriks parameter & ambang batas **6 subsistem inti** (`/admin/system-health`), serta bukti kalibrasi hingga kondisi **Optimal 100% (`6/6 healthy`)**.
 
 ---
 
@@ -416,7 +417,68 @@ Koleksi Postman [`LogistikKu_API_v1.postman_collection.json`](./postman/Logistik
 
 ---
 
-## 5. Daftar Referensi & Pustaka Teknis
+## 5. Observabilitas & Parameter Penilaian Kesehatan Sistem (/admin/system-health)
+
+Sebagai pelengkap penguatan operasional (*Production Readiness & Observability*) di luar cakupan endpoint RESTful API, **LogistikKu** menyediakan dasbor pemantauan infrastruktur internal yang menilai kesiapan teknis **6 subsistem inti** secara objektif dan terukur.
+
+### 5.1 Arsitektur Endpoint & Mode Diagnostik
+
+- **Rute Akses (Khusus Role `admin`)**: Didefinisikan pada [`routes/web.php`](../routes/web.php) menuju [`SystemHealthController.php`](../app/Http/Controllers/SystemHealthController.php):
+  - `GET /admin/system-health` (`system-health.index`) — Tampilan antarmuka Blade dasbor kesehatan sistem.
+  - `GET /admin/system-health/json` (`system-health.json`) — Keluaran diagnostik terstruktur berformat JSON untuk inspeksi cepat maupun integrasi monitoring internal.
+- **Mesin Evaluasi Pusat**: [`SystemHealthService::checkAll(?bool $probeExternalProcesses = null)`](../app/Services/SystemHealthService.php) mendukung dua mode pemeriksaan:
+  1. **Deep Runtime Probe (`?deep=1`, default di luar `APP_ENV=testing`):** Mengeksekusi kueri langsung ke database (`SELECT 1`), menjalankan subprocess probe `python -c` (`importlib.util.find_spec` untuk seluruh paket inti), serta memanggil `tesseract --version` dan `tesseract --list-langs`.
+  2. **Static Check Mode (`?deep=0` atau otomatis saat unit test):** Memeriksa struktur direktori `site-packages` (`python/.venv`, direktori binari Windows/Unix) dan keberadaan biner Tesseract + berkas `tessdata` pada disk agar pengujian CI berjalan deterministik tanpa ketergantungan eksekusi biner eksternal.
+
+### 5.2 Model Pembobotan & Formula Skor Kesiapan Infrastruktur
+
+Setiap komponen subsistem dievaluasi menjadi salah satu dari tiga status: `healthy`, `warning`, atau `critical`, kemudian dikonversi ke bobot numerik pada `SystemHealthService::checkAll()`:
+
+| Status Subsistem | Label UI | Bobot Skor | Makna Operasional |
+|---|---|---:|---|
+| **`healthy`** | *Sehat (Optimal)* | **100** | Seluruh parameter & ambang batas subsistem terpenuhi penuh. |
+| **`warning`** | *Perhatian (Warning)* | **65** | Subsistem berjalan namun terdapat degradasi, keterlambatan heartbeat, atau komponen opsional yang belum terpenuhi. |
+| **`critical`** | *Gangguan Kritis* | **15** | Subsistem inti gagal berfungsi (koneksi database putus, runtime Python tidak ditemukan, atau disk storage tidak dapat ditulis). |
+
+Skor agregat sistem dihitung melalui rata-rata bulat dari 6 komponen:
+
+$$\text{Skor Kesiapan} = \operatorname{round}\!\left(\frac{\sum_{i=1}^{6} \text{Bobot}_i}{6}\right)$$
+
+Penentuan status keseluruhan (`overall.status` & `overall.label`) mengikuti prioritas tegas berikut:
+1. **`critical`** (*"`{n}` Subsistem Mengalami Gangguan Kritis"*) — Jika minimal terdapat `1` subsistem berstatus `critical`.
+2. **`warning`** (*"`{n}` Subsistem Memerlukan Perhatian Operasional"*) — Jika `critical_count === 0` dan minimal terdapat `1` subsistem `warning`.
+3. **`healthy`** (*"Semua Subsistem Beroperasi Optimal"*, skor **100%**) — **Hanya tercapai apabila `6/6` subsistem berstatus `healthy`** (`warning_count === 0` dan `critical_count === 0`).
+
+### 5.3 Matriks Parameter & Ambang Batas 6 Subsistem Inti
+
+| No | Subsistem & Metode Evaluasi | Metrik yang Diukur | Kriteria Lulus (`healthy`) | Kondisi Degradasi (`warning` / `critical`) |
+|---:|---|---|---|---|
+| **1** | **Database & Skema Transaksional** (`checkDatabase()`, `checkStockConsistency()`) | Koneksi SQL (`SELECT 1`), latensi kueri (`ms`), jumlah migrasi, 5 tabel inti (`barang`, `purchase_orders`, `goods_receipts`, `document_verifications`, `stock_predictions`), rekonsiliasi `barang.stok` vs `SUM(warehouse_stocks.stok)` *(non-deleted `barang`)* | `SELECT 1` berhasil, latensi `<= 250.0 ms`, 5 tabel inti tersedia, dan `mismatched_item_count === 0` | • **`critical`**: Eksepsi koneksi DB.<br>• **`warning`**: Latensi `> 250.0 ms`, tabel inti belum lengkap, atau terdapat selisih stok master vs gudang (`mismatched_item_count > 0`). |
+| **2** | **Queue Worker (OCR & Prediksi Stok)** (`checkQueue()`) | Driver antrean, jumlah job pending (`default` & `stock-predictions`), usia job tertua (`oldest_pending_seconds`), jumlah `failed_jobs`, dan heartbeat worker (`system:heartbeat:queue` via `Queue::looping` & `Queue::after` pada [`AppServiceProvider.php`](../app/Providers/AppServiceProvider.php), throttle `30 dtk`, TTL cache `3600 dtk`, stale `> 300 dtk`) | `failed_jobs <= 5`, `oldest_pending_seconds <= 600` (10 menit), dan jika driver non-`sync` masih punya antrean dengan usia `> 120 dtk` maka `worker_heartbeat.is_alive === true` | • **`warning`**: `failed_jobs > 5`, job tertua `> 600 dtk`, antrean `> 0` berumur `> 120 dtk` tanpa heartbeat worker aktif, atau tabel `jobs`/`failed_jobs` gagal dibaca. |
+| **3** | **Task Scheduler (Cron & Overdue Monitor)** (`checkScheduler()`) | Keberadaan dan usia heartbeat `system:heartbeat:scheduler` pada cache aktif (diisi perintah `system:heartbeat` tiap menit di [`routes/console.php`](../routes/console.php), TTL `3600 dtk`), memantau jadwal `system:heartbeat`, `po:check-overdue --notify` (08:00 harian), dan `sanctum:prune-expired --hours=24` | Heartbeat tercatat dan `age_seconds <= 180 dtk` (`SCHEDULER_STALE_AFTER_SECONDS = 180`) | • **`warning`**: Heartbeat belum pernah tercatat (`never_recorded`) atau usia `> 180 dtk` (`stale`). |
+| **4** | **Python AI Runtime (ML & OCR Engine)** (`checkPythonRuntime()`) | Validitas executable (`PYTHON_EXECUTABLE`), keberadaan `python/.venv`, versi Python, serta ketersediaan **5 paket inti**: `numpy`, `sklearn`, `cv2`, `pymupdf` (atau `fitz`), dan `pytesseract`. Pada Windows, probe menyuntikkan `SYSTEMROOT`, `WINDIR`, dan `PYTHONHASHSEED=0`, serta `candidateSitePackagesDirectories()` memindai `python/.venv` maupun `Lib/site-packages` instalasi Windows non-venv | Executable/venv siap dan **5/5 paket inti** terdeteksi | • **`critical`**: Executable gagal berjalan **dan** direktori `python/.venv` tidak ditemukan.<br>• **`warning`**: Jumlah paket terdeteksi `< 5/5`. |
+| **5** | **Tesseract OCR Engine** (`checkTesseractOcr()`) | Biner pada `TESSERACT_EXECUTABLE` atau path standar OS (`C:\Program Files\Tesseract-OCR\tesseract.exe` / `/usr/bin/tesseract`), respons `--version`, serta model bahasa `tessdata` (`eng`, `ind`) | Biner `tesseract` terdeteksi dan aktif (`available === true`) | • **`warning`**: Biner `tesseract` tidak ditemukan pada konfigurasi maupun path standar OS. |
+| **6** | **Storage & File System Readiness** (`checkStorageReadiness()`, `isDirectoryWritable()`) | Izin tulis disk `local` (`storage/app/private`) & `public` (`storage/app/public`) dengan fallback *atomic write probe* di Windows, status symlink/junction `public/storage`, serta sisa kapasitas disk bebas (`free_space_gb`) | `local_disk_writable === true`, `public_disk_writable === true`, `storage_symlink_ready === true`, dan sisa disk `>= 1.0 GB` | • **`critical`**: Salah satu disk (`local` atau `public`) tidak dapat ditulis.<br>• **`warning`**: Symlink/junction `public/storage` belum dibuat atau ruang disk bebas `< 1.0 GB`. |
+
+### 5.4 Bukti Kalibrasi Operasional (1 Desember 2026) & Batasan Penilaian
+
+Untuk memastikan skor **100%** mencerminkan kesiapan operasional nyata (bukan sekadar lolos pengecekan statis), telah dilakukan kalibrasi menyeluruh terhadap seluruh subsistem pada lingkungan lokal (`Windows`, `PHP 8.3.37`, `Laravel 12.68.0`, `MySQL db_logistik`):
+
+1. **Kalibrasi Python AI Runtime & Virtualenv:** Menambahkan injeksi environment Windows (`SYSTEMROOT`, `WINDIR`, `PYTHONHASHSEED=0`) dan resolusi direktori `Lib/site-packages` Windows non-venv pada [`SystemHealthService.php`](../app/Services/SystemHealthService.php), memasang seluruh dependensi [`python/requirements.txt`](../python/requirements.txt) ke dalam `python/.venv`, mengarahkan `PYTHON_EXECUTABLE` ke `python/.venv/Scripts/python.exe`, serta memverifikasi **64/64 unit test Python lulus** melalui `.venv`.
+2. **Eksekusi Nyata Antrean & Heartbeat Worker/Scheduler:** Membersihkan 2 `failed_jobs` lawas (`2026-09-01`, dokumen `#14` yang sudah berstatus `selesai`), mengeksekusi habis **154 job antrean riil** (`1` `ProcessDocumentVerification` + `153` `ProcessStockPrediction` melalui `php artisan queue:work --queue=default,stock-predictions --stop-when-empty`) hingga seluruh **153/153** `stock_prediction_processes` berstatus `completed` (`jobs = 0`, `failed_jobs = 0`), menjalankan `php artisan schedule:run` (`system:heartbeat`), dan menambahkan `php artisan schedule:work` ke skrip `"dev"` di [`composer.json`](../composer.json).
+3. **Kalibrasi Storage Readiness Windows:** Menambahkan fallback *atomic write probe* `isDirectoryWritable()` serta menyelaraskan label ringkasan status `checkStorageReadiness()` (`local_disk_writable: true`, `public_disk_writable: true`, `storage_symlink_ready: true` via NTFS junction `public/storage`).
+4. **Verifikasi Otomatis & Live Diagnostik Akhir:**
+   - **Live `SystemHealthService::checkAll(true)`**: **`overall.status = "healthy"`, `score = 100`, `healthy_count = 6/6`, `warning_count = 0`, `critical_count = 0`**, saldo stok sinkron (`11.970 == 11.970` unit, `0` selisih SKU).
+   - **Pengujian Regresi Laravel & Gaya Kode**: **17 passed (244 assertions)** pada [`DomainAnalyticsAndDevOpsHardeningTest.php`](../tests/Feature/DomainAnalyticsAndDevOpsHardeningTest.php), [`EnterpriseLabelExportAndHealthCheckTest.php`](../tests/Feature/EnterpriseLabelExportAndHealthCheckTest.php), dan [`Phase5ScalabilityAndObservabilityTest.php`](../tests/Feature/Phase5ScalabilityAndObservabilityTest.php), serta `php vendor/bin/pint --test` berstatus `passed`.
+
+> **Batasan Objektif Penilaian (*Scope & Limitations*):**
+> 1. ***Point-in-Time Liveness*:** Status `healthy` pada **Task Scheduler** (kedaluwarsa setelah `180 detik`) dan **Queue Worker** (kedaluwarsa setelah `300 detik`) bersifat dinamis berbasis waktu; proses latar belakang (`composer run dev`, atau `php artisan schedule:work` + `php artisan queue:listen --queue=default,stock-predictions` di lokal, maupun Cron/Supervisor di produksi) wajib tetap aktif agar heartbeat terus tercatat.
+> 2. **Kesiapan Lokal vs Audit Produksi:** Skor 100% pada profil `APP_ENV=local` (queue `database`, cache `file`, `APP_DEBUG=true`) memverifikasi kesiapan fungsional subsistem aplikasi, bukan pengganti audit keamanan/infrastruktur produksi (`APP_ENV=production`, `APP_DEBUG=false`, Redis, HTTPS/TLS, *load testing*, serta backup otomatis).
+> 3. **Model Bahasa OCR Indonesia (`ind`):** `checkTesseractOcr()` menilai Tesseract sudah `healthy` saat biner aktif beserta `eng.traineddata` (`tesseract v5.4.0.20240606`); penambahan `ind.traineddata` pada `tessdata` bersifat opsional guna meningkatkan akurasi pembacaan dokumen berbahasa Indonesia.
+
+---
+
+## 6. Daftar Referensi & Pustaka Teknis
 
 Seluruh penyusunan teori dan arsitektur pada laporan ini merujuk kepada standar ilmiah dan dokumentasi teknis resmi berikut:
 

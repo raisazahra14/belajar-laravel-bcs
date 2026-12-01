@@ -15,6 +15,7 @@
     const totalIn = document.getElementById('stock-total-in');
     const totalOut = document.getElementById('stock-total-out');
     const table = document.getElementById('stock-activity-table');
+    const tableNote = document.getElementById('stock-activity-table-note');
     const buttons = Array.from(root.querySelectorAll('[data-stock-period]'));
     let payload;
     let chart = null;
@@ -40,19 +41,71 @@
 
     function renderTable(data) {
       table.replaceChildren();
-      data.dates.forEach(function (date, index) {
-        const row = document.createElement('tr');
-        const dateCell = document.createElement('td');
-        const inCell = document.createElement('td');
-        const outCell = document.createElement('td');
-        dateCell.textContent = date;
-        inCell.textContent = formatNumber.format(data.masuk[index]);
-        outCell.textContent = formatNumber.format(data.keluar[index]);
-        inCell.className = 'text-end';
-        outCell.className = 'text-end';
-        row.append(dateCell, inCell, outCell);
-        table.appendChild(row);
-      });
+      const rows = Array.isArray(data.item_rows) ? data.item_rows : [];
+
+      if (rows.length === 0) {
+        const emptyRow = document.createElement('tr');
+        const emptyCell = document.createElement('td');
+        emptyCell.colSpan = 4;
+        emptyCell.className = 'text-center text-muted py-3';
+        emptyCell.textContent = 'Belum ada aktivitas barang masuk atau keluar pada periode ini.';
+        emptyRow.appendChild(emptyCell);
+        table.appendChild(emptyRow);
+      } else {
+        rows.forEach(function (item) {
+          const row = document.createElement('tr');
+          const dateCell = document.createElement('td');
+          const itemCell = document.createElement('td');
+          const inCell = document.createElement('td');
+          const outCell = document.createElement('td');
+
+          dateCell.className = 'text-nowrap';
+          dateCell.textContent = item.date || '';
+
+          if (typeof item.url === 'string' && item.url.startsWith('/')) {
+            const link = document.createElement('a');
+            link.href = item.url;
+            link.className = 'fw-semibold text-decoration-none';
+            link.textContent = item.nama_barang || '-';
+            itemCell.appendChild(link);
+          } else {
+            const label = document.createElement('span');
+            label.className = 'fw-semibold text-muted';
+            label.textContent = item.nama_barang || 'Barang terhapus';
+            itemCell.appendChild(label);
+          }
+
+          if (item.kode_barang) {
+            const code = document.createElement('small');
+            code.className = 'd-block text-muted';
+            code.textContent = item.kode_barang;
+            itemCell.appendChild(code);
+          }
+
+          const masukValue = Number(item.masuk || 0);
+          const keluarValue = Number(item.keluar || 0);
+
+          inCell.textContent = formatNumber.format(masukValue);
+          inCell.className = 'text-end ' + (masukValue > 0 ? 'text-success fw-semibold' : 'text-muted');
+
+          outCell.textContent = formatNumber.format(keluarValue);
+          outCell.className = 'text-end ' + (keluarValue > 0 ? 'text-warning fw-semibold' : 'text-muted');
+
+          row.append(dateCell, itemCell, inCell, outCell);
+          table.appendChild(row);
+        });
+      }
+
+      if (tableNote) {
+        const totalRows = Number(data.total_item_rows || rows.length);
+        if (totalRows > rows.length) {
+          tableNote.textContent = 'Menampilkan ' + formatNumber.format(rows.length) + ' dari ' + formatNumber.format(totalRows) + ' baris aktivitas terbaru.';
+          tableNote.hidden = false;
+        } else {
+          tableNote.textContent = '';
+          tableNote.hidden = true;
+        }
+      }
     }
 
     function render(data) {

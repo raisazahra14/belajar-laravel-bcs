@@ -15,17 +15,43 @@ use Illuminate\Support\Facades\DB;
 
 class InventoryDashboardService
 {
-    /** @return array{period:int, labels:array<int,string>, dates:array<int,string>, masuk:array<int,int>, keluar:array<int,int>, totals:array{masuk:int,keluar:int}, has_activity:bool} */
+    private const ACTIVITY_TABLE_ROW_LIMIT = 50;
+
+    /**
+     * @return array{
+     *     period:int,
+     *     labels:array<int,string>,
+     *     dates:array<int,string>,
+     *     masuk:array<int,int>,
+     *     keluar:array<int,int>,
+     *     totals:array{masuk:int,keluar:int},
+     *     has_activity:bool,
+     *     item_rows:array<int,array{date:string,barang_id:?int,kode_barang:string,nama_barang:string,satuan:string,url:?string,masuk:int,keluar:int}>,
+     *     total_item_rows:int
+     * }
+     */
     public function activity(int $period): array
     {
         $timezone = config('app.display_timezone', config('app.timezone'));
         $version = (int) Cache::get('inventory:analytics:valuation:version', 1);
-        $key = sprintf('inventory:dashboard:activity:v%d:p%d:d%s', $version, $period, now($timezone)->toDateString());
+        $key = sprintf('inventory:dashboard:activity:v2:%d:p%d:d%s', $version, $period, now($timezone)->toDateString());
 
         return Cache::remember($key, 300, fn (): array => $this->computeActivity($period));
     }
 
-    /** @return array{period:int, labels:array<int,string>, dates:array<int,string>, masuk:array<int,int>, keluar:array<int,int>, totals:array{masuk:int,keluar:int}, has_activity:bool} */
+    /**
+     * @return array{
+     *     period:int,
+     *     labels:array<int,string>,
+     *     dates:array<int,string>,
+     *     masuk:array<int,int>,
+     *     keluar:array<int,int>,
+     *     totals:array{masuk:int,keluar:int},
+     *     has_activity:bool,
+     *     item_rows:array<int,array{date:string,barang_id:?int,kode_barang:string,nama_barang:string,satuan:string,url:?string,masuk:int,keluar:int}>,
+     *     total_item_rows:int
+     * }
+     */
     public function computeActivity(int $period): array
     {
         $timezone = config('app.display_timezone', config('app.timezone'));
@@ -35,29 +61,83 @@ class InventoryDashboardService
         $driver = DB::getDriverName();
         $offsetSeconds = $today->offset;
         $dateExpression = match ($driver) {
-            'sqlite' => "date(datetime(created_at, '".sprintf('%+d seconds', $offsetSeconds)."'))",
-            'mysql', 'mariadb' => "DATE(CONVERT_TZ(created_at, '+00:00', '".$today->format('P')."'))",
-            default => 'DATE(created_at)',
+            'sqlite' => "date(datetime(stok_transactions.created_at, '".sprintf('%+d seconds', $offsetSeconds)."'))",
+            'mysql', 'mariadb' => "DATE(CONVERT_TZ(stok_transactions.created_at, '+00:00', '".$today->format('P')."'))",
+            default => 'DATE(stok_transactions.created_at)',
         };
         $activityRows = StokTransaction::query()
+            ->leftJoin('barang', 'barang.id', '=', 'stok_transactions.barang_id')
             ->effectiveOperational()
-            ->whereIn('jenis', ['masuk', 'keluar'])
-            ->where('created_at', '>=', $start->utc())
-            ->where('created_at', '<', $endExclusive->utc())
-            ->selectRaw("{$dateExpression} AS activity_date, jenis, SUM(jumlah) AS total")
-            ->groupByRaw("{$dateExpression}, jenis")
-            ->get()
-            ->keyBy(fn (StokTransaction $row): string => $row->activity_date.'|'.$row->jenis);
+            ->whereIn('stok_transactions.jenis', ['masuk', 'keluar'])
+            ->where('stok_transactions.created_at', '>=', $start->utc())
+            ->where('stok_transactions.created_at', '<', $endExclusive->utc())
+            ->selectRaw("{$dateExpression} AS activity_date")
+            ->selectRaw('stok_transactions.barang_id')
+            ->selectRaw('MAX(barang.kode_barang) AS kode_barang')
+            ->selectRaw('MAX(barang.nama_barang) AS nama_barang')
+            ->selectRaw('MAX(barang.satuan) AS satuan')
+            ->selectRaw('MAX(CASE WHEN barang.id IS NOT NULL AND barang.deleted_at IS NULL THEN 1 ELSE 0 END) AS is_active_barang')
+            ->selectRaw("SUM(CASE WHEN stok_transactions.jenis = 'masuk' THEN stok_transactions.jumlah ELSE 0 END) AS total_masuk")
+            ->selectRaw("SUM(CASE WHEN stok_transactions.jenis = 'keluar' THEN stok_transactions.jumlah ELSE 0 END) AS total_keluar")
+            ->groupByRaw("{$dateExpression}, stok_transactions.barang_id")
+            ->get();
+
+        $masukByDate = [];
+        $keluarByDate = [];
+        $allItemRows = [];
+
+        foreach ($activityRows as $row) {
+            $activityDate = (string) $row->activity_date;
+            $rowMasuk = (int) $row->total_masuk;
+            $rowKeluar = (int) $row->total_keluar;
+
+            $masukByDate[$activityDate] = ($masukByDate[$activityDate] ?? 0) + $rowMasuk;
+            $keluarByDate[$activityDate] = ($keluarByDate[$activityDate] ?? 0) + $rowKeluar;
+
+            if ($rowMasuk === 0 && $rowKeluar === 0) {
+                continue;
+            }
+
+            $allItemRows[] = [
+                'date' => $activityDate,
+                'barang_id' => $row->barang_id !== null ? (int) $row->barang_id : null,
+                'kode_barang' => (string) ($row->kode_barang ?? ''),
+                'nama_barang' => (string) ($row->nama_barang ?: 'Barang terhapus'),
+                'satuan' => (string) ($row->satuan ?? ''),
+                'url' => ((int) $row->is_active_barang === 1 && $row->barang_id !== null)
+                    ? route('barang.show', (int) $row->barang_id, false)
+                    : null,
+                'masuk' => $rowMasuk,
+                'keluar' => $rowKeluar,
+            ];
+        }
+
+        usort($allItemRows, static function (array $a, array $b): int {
+            $dateCompare = strcmp($b['date'], $a['date']);
+            if ($dateCompare !== 0) {
+                return $dateCompare;
+            }
+
+            $volumeCompare = ($b['masuk'] + $b['keluar']) <=> ($a['masuk'] + $a['keluar']);
+            if ($volumeCompare !== 0) {
+                return $volumeCompare;
+            }
+
+            return strcmp($a['nama_barang'], $b['nama_barang']);
+        });
 
         $dates = [];
         $labels = [];
+        $masuk = [];
+        $keluar = [];
 
         for ($offset = 0; $offset < $period; $offset++) {
             $date = $start->addDays($offset);
-            $dates[] = $date->toDateString();
+            $dateKey = $date->toDateString();
+            $dates[] = $dateKey;
             $labels[] = $date->locale('id')->translatedFormat($period === 7 ? 'D, d M' : 'd M');
-            $masuk[] = (int) ($activityRows->get($date->toDateString().'|masuk')?->total ?? 0);
-            $keluar[] = (int) ($activityRows->get($date->toDateString().'|keluar')?->total ?? 0);
+            $masuk[] = $masukByDate[$dateKey] ?? 0;
+            $keluar[] = $keluarByDate[$dateKey] ?? 0;
         }
 
         return [
@@ -68,6 +148,8 @@ class InventoryDashboardService
             'keluar' => $keluar,
             'totals' => ['masuk' => array_sum($masuk), 'keluar' => array_sum($keluar)],
             'has_activity' => array_sum($masuk) + array_sum($keluar) > 0,
+            'item_rows' => array_slice($allItemRows, 0, self::ACTIVITY_TABLE_ROW_LIMIT),
+            'total_item_rows' => count($allItemRows),
         ];
     }
 

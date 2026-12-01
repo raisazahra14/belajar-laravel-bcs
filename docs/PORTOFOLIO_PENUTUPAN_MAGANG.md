@@ -11,24 +11,24 @@
 - **Nama Aplikasi / Produk**: **LogistikKu** (Sistem Manajemen Inventaris, Pengadaan Multi-Gudang & Analitik Logistik Terpadu)
 - **Tech Stack Utama**: PHP 8.2+, Laravel 12, MySQL/MariaDB & SQLite, Python 3.10+ (NumPy, Scikit-Learn, OpenCV, Tesseract OCR, PyMuPDF), Bootstrap/SkyDash UI, Vite, DomPDF, PHPUnit 11, Laravel Pint.
 - **Periode Magang Penuh**: **Agustus 2026 s/d Januari/Februari 2027 (Total Durasi 6 Bulan)**
-- **Periode Pelaporan Saat Ini**: **Periode 4 (Bulan ke-4): 10 November 2026 – 23 November 2026 (Termasuk Hardening Fase 4–6)**
-- **Status Evaluasi Saat Ini**: **Capaian Periode 1 s/d 4 — 100% SELESAI & LULUS UJI REGRESI LENGKAP (570+ Automated Tests PASS, >6.300 Assertions, 59 Python Unit Tests PASS)**
+- **Periode Pelaporan Saat Ini**: **Periode 4 (Bulan ke-4): 10 November 2026 – 1 Desember 2026 (Termasuk Hardening Fase 4–6 & Kalibrasi Operasional)**
+- **Status Evaluasi Saat Ini**: **Capaian Periode 1 s/d 4 — 100% SELESAI & LULUS UJI REGRESI LENGKAP (`603` PHPUnit Tests PASS / `6.906` Assertions, `64` Python Unit Tests PASS, `2/2` Playwright E2E Flows PASS, Laravel Pint PASSED, System Health `100%` `6/6`)**
 - **Sifat Dokumen**: **Living Portfolio Document** (File dokumen ini diperbarui secara berkala sebagai rekam jejak formal kompetensi dan deliverables nyata magang).
 
 ---
 
 ## 1. Ringkasan Eksekutif (Executive Summary)
 
-Dokumen ini merupakan **Portofolio Rekayasa Perangkat Lunak Berkala (*Living Portfolio*)** yang disusun sebagai instrumen evaluasi kinerja resmi untuk program **MagangHub Kementerian Ketenagakerjaan Republik Indonesia (Kemnaker RI)**. Portofolio ini secara khusus mempertanggungjawabkan pemenuhan seluruh capaian kurikulum resmi **Periode 3 (10 Oktober 2026 – 09 November 2026)** serta roadmap teknis industri dari unit kerja **`itbcslogistics` (GitHub Issue #9)**.
+Dokumen ini merupakan **Portofolio Rekayasa Perangkat Lunak Berkala (*Living Portfolio*)** yang disusun sebagai instrumen evaluasi kinerja resmi untuk program **MagangHub Kementerian Ketenagakerjaan Republik Indonesia (Kemnaker RI)**. Portofolio ini mempertanggungjawabkan pemenuhan seluruh capaian kurikulum resmi **Periode 1 s/d Periode 4 (Agustus s/d 1 Desember 2026)** beserta roadmap teknis industri dari unit kerja **`itbcslogistics`** (`GitHub Issue #1, #2, #4, #5, #7, #9, & #12`).
 
-> **Kesesuaian Kurikulum & Capaian Periode 3**:  
-> Seluruh 4 materi kurikulum Kemnaker RI (1 Teori & 3 Praktik) beserta Fokus Pembelajaran Opsional telah dirampungkan 100% secara berstandar industri (*enterprise-grade*) dengan tingkat stabilitas sistem tertinggi (**464 Automated Tests 100% HIJAU tanpa regresi**).
+> **Kesesuaian Kurikulum & Capaian Terkini (Periode 1 s/d 4):**
+> Seluruh materi kurikulum Kemnaker RI (Teori & Praktik) hingga Periode 4 telah dirampungkan 100% berstandar industri (*enterprise-grade*) dengan tingkat stabilitas sistem tertinggi (**`603` PHPUnit Tests / `6.906` Assertions PASS, `64` Python Tests PASS, `2/2` Playwright E2E Flows PASS, `Laravel Pint PASSED`, & `System Health 100%`** tanpa regresi).
 
-### Ringkasan Realisasi Capaian Periode 1 s/d 3:
+### Ringkasan Realisasi Capaian Periode 1 s/d 4:
 1. **Bulan 1 / Periode 1 (Agustus 2026)**: Fondasi *Clean Code* (FormRequest, DB::transaction, Seeder 50 data), fitur bisnis lapangan (Upload Foto, Export PDF/Excel, Soft Deletes & Trash), kontrol hak akses 3 role (Admin, Manager, Staff), RESTful API berotentikasi Sanctum, jembatan integrasi Laravel–Python untuk deteksi keaslian dokumen via OCR Tesseract & ELA, serta Batch Import massal Excel dengan Upsert otomatis (GitHub Issue #1 & #2).
 2. **Bulan 2 / Periode 2 (September s/d Awal Oktober 2026)**: Penyusunan spesifikasi formal SRS (v1.1 - v1.4) berstandar industri dengan diagram UML/Activity, restrukturisasi skema relasional multi-gudang dan multi-supplier, implementasi analitik bisnis canggih (mutasi periodik, klasifikasi FSN Fast/Slow/Dead Stock, valuasi aset inventaris), serta uji beban dan benchmarking 10.000 data transaksi dengan optimasi composite indexing dan caching agregasi (GitHub Issue #4, #5, dan #7).
 3. **Bulan 3 / Periode 3 (10 Oktober 2026 – 09 November 2026)**: Pembangunan fitur skala penuh (*end-to-end*) **Modul Pengadaan Barang (Purchase Order) & Penerimaan Barang Multi-Gudang (Goods Receipt)** berbasis *State Machine* 7 status, penegakan tata kelola *Separation of Duty* (Maker-Checker approval), entitas dokumen penerimaan barang fisik mandiri (*Goods Receipt Note* / GRN) dengan cetak PDF resmi, jejak audit riwayat status PO (`PurchaseOrderStatusHistory`), sistem notifikasi terpadu dan peringatan otomatis PO terlambat (*overdue*), integrasi *Smart Restock* dari modul prediksi stok AI, *Three-Way Matching* (PO vs GRN vs Dokumen OCR Tesseract), *Vendor Performance Dashboard* untuk melacak *on-time delivery* dan *fulfillment rate*, seeder data demo skala besar (>50 data per entitas), serta pengujian regresi penuh (GitHub Issue #9).
-4. **Bulan 4 / Periode 4 (10 November 2026 – 24 November 2026)**: Perancangan dan implementasi **RESTful API v1 (`/api/v1/*`)** berstandar Richardson Maturity Model Level 2–3 (19 path / 26 operasi; 24 rute API v1 mencakup CRUD penuh Master Barang `/api/v1/barang`, paritas penuh siklus hidup PO & reversal stok), keamanan **Laravel Sanctum Scoped Token Abilities** (`User::ROLE_API_ABILITIES`), OWASP Security Headers, Rate Limiting & Data Masking, spesifikasi **OpenAPI 3.0.3** (`docs/openapi.yaml`) & portal interaktif **Swagger UI** (`/docs/api`), koleksi Postman otomatis + integrasi **Newman CLI** pada GitHub Actions CI, **Outbound Webhook PO bertanda tangan HMAC-SHA256** (`PurchaseOrderWebhookService`), serta **System Hardening Fase 4–6** (sinkronisasi prediksi ML dengan `effectiveOperational()`, `incoming_po_stock`, dan `effectiveMinimumStock()` lintas gudang; manajemen lokasi rak fisik `zone`/`rack_location`/`bin_code` & `stok_minimum` per gudang; optimasi agregasi SQL `GROUP BY` & versioned caching; observabilitas `/system-health` untuk heartbeat scheduler/worker & konsistensi saldo master vs gudang; serta deprekasi terstandar RFC 8594 pada rute legacy `/api/*`) (GitHub Issue #12).
+4. **Bulan 4 / Periode 4 (10 November 2026 – 1 Desember 2026)**: Perancangan dan implementasi **RESTful API v1 (`/api/v1/*`)** berstandar Richardson Maturity Model Level 2–3 (19 path / 26 operasi; 24 rute API v1 mencakup CRUD penuh Master Barang `/api/v1/barang`, paritas penuh siklus hidup PO & reversal stok), keamanan **Laravel Sanctum Scoped Token Abilities** (`User::ROLE_API_ABILITIES`), OWASP Security Headers, Rate Limiting & Data Masking, spesifikasi **OpenAPI 3.0.3** (`docs/openapi.yaml`) & portal interaktif **Swagger UI** (`/docs/api`), koleksi Postman otomatis + integrasi **Newman CLI** pada GitHub Actions CI, **Outbound Webhook PO bertanda tangan HMAC-SHA256** (`PurchaseOrderWebhookService`) beserta UI **Pusat Integrasi (`/admin/integrations`)**, **System Hardening Fase 4–6**, serta **kalibrasi operasional 1 Desember 2026** (struktur WMS 3-tier 10 gudang & lokasi rak + perbaikan `ONLY_FULL_GROUP_BY`, kelengkapan katalog foto WebP `157/157` barang + guard foto bersama, kalibrasi `/admin/system-health` ke skor optimal `100%` dengan dokumentasi parameter evaluasinya, rincian per-barang pada tabel *Aktivitas Stok* dashboard `/barang`, serta *text wrapping* tabel global) (GitHub Issue #12).
 
 ---
 
@@ -38,13 +38,14 @@ Dokumen ini merupakan **Portofolio Rekayasa Perangkat Lunak Berkala (*Living Por
 +--------------------------------------------------------------------------------------------------------------------+
 |                         PETA JALAN CAPAIAN MAGANGHUB KEMNAKER RI (LOGISTIKKU)                                      |
 +--------------------------------------------------------------------------------------------------------------------+
-|  [CAPAIAN YANG TELAH SELESAI DIKERJAKAN (BULAN 1 S/D 3)]                                                           |
+|  [CAPAIAN YANG TELAH SELESAI DIKERJAKAN (BULAN 1 S/D 4)]                                                           |
 |  • BULAN 1 (Agustus 2026)   : Clean Code Dasar, RESTful API & Integrasi Python OCR Keaslian Dokumen                |
 |  • BULAN 2 (September 2026) : SRS Resmi, Multi-Gudang, Analitik Bisnis & Uji Beban 10.000 Transaksi (Benchmark)   |
 |  • BULAN 3 (Oktober 2026)   : Modul Pengadaan (Purchase Order & GRN), Three-Way Matching, Vendor Analytics & 464 Tests Green |
+|  • BULAN 4 (Nov–Des 2026)   : RESTful API v1, OpenAPI 3.0, Webhook HMAC, Hardening Fase 4–6, WMS 3-Tier, System Health 100%, & 603 Tests Green |
 +--------------------------------------------------------------------------------------------------------------------+
 |  CATATAN PEMBARUAN BERKALA (LIVING DOCUMENT):                                                                      |
-|  Dokumen ini merangkum seluruh tugas yang telah tuntas diselesaikan sampai dengan Bulan ke-3.                      |
+|  Dokumen ini merangkum seluruh tugas yang telah tuntas diselesaikan sampai dengan Bulan ke-4 (1 Desember 2026).   |
 |  File ini akan terus diperbarui secara berkala mengikuti arahan modul tugas baru hingga periode magang berakhir.   |
 +--------------------------------------------------------------------------------------------------------------------+
 ```
@@ -206,6 +207,22 @@ Selain pemenuhan 100% roadmap wajib, modul pengadaan ini diperkaya dengan 10 fit
 
 ---
 
+### 3.4 BULAN KE-4 / PERIODE 4 (10 November 2026 – 1 Desember 2026): RESTful API v1, OpenAPI 3.0, Hardening Fase 4–6 & Kalibrasi Operasional
+*Pemenuhan Penuh Kurikulum Kemnaker RI Periode 4 & Arahan Teknis GitHub Issue #12 (`itbcslogistics`)*
+
+- **Arsitektur RESTful API v1 & Kontrak Terstandar (`App\Traits\ApiResponses`, Global Exception Handler):**
+  - Membangun namespace `/api/v1/*` (**19 path / 26 operasi; 24 rute Laravel**) berstandar Richardson Maturity Model Level 2–3, header versi `X-API-Version: v1.0`, amplop JSON seragam, idempotency guard (`reference_number`, `receipt_token`), dan deprekasi RFC 8594 pada rute legacy `/api/*`.
+  - Spesifikasi lengkap didokumentasikan pada [`docs/arsitektur_rest_api.md`](./arsitektur_rest_api.md), [`docs/openapi.yaml`](./openapi.yaml) (OpenAPI `3.0.3`), portal interaktif `/docs/api` (Swagger UI offline bundle), [`docs/api_integration_guide.md`](./api_integration_guide.md), serta laporan terpisah [`docs/LAPORAN_KEGIATAN_PERIODE_4_MAGANGHUB.md`](./LAPORAN_KEGIATAN_PERIODE_4_MAGANGHUB.md).
+- **Keamanan API, Outbound Webhook HMAC & Pusat Integrasi Admin (`/admin/integrations`):**
+  - Menerapkan Laravel Sanctum *Scoped Token Abilities* (`User::ROLE_API_ABILITIES`), rate limiter (`60 req/menit`, login `5x/60d`), *data masking*, koleksi Postman `LogistikKu_API_v1.postman_collection.json`, serta eksekusi otomatis **Newman CLI** di CI.
+  - Menyediakan antrean asinkron `SendPurchaseOrderWebhook` bertanda tangan `HMAC-SHA256` (`X-LogistikKu-Signature`), manajemen endpoint `webhook_endpoints` + log `webhook_deliveries` + manajemen API Token di `/admin/integrations`.
+- **Kalibrasi Operasional, WMS 3-Tier, Katalog Media & System Health 100% (1 Desember 2026):**
+  - **Penataan WMS 3-Tier (`warehouses.tipe_gudang`) & Guard Foto Bersama:** Penataan 10 gudang operasional (`central_warehouse`, `regional_hub`, `branch_warehouse`), pengisian 289 lokasi rak `warehouse_stocks`, perbaikan kueri `ONLY_FULL_GROUP_BY` di `WarehouseController::show()`, kelengkapan foto katalog WebP pada `157/157` barang aktif beserta `Barang::deletePhotoIfUnreferenced()`, serta pembaruan *text wrapping* tabel global Skydash.
+  - **Kalibrasi Kesehatan Infrastruktur (`/admin/system-health`):** Menyelaraskan probe runtime Python Windows (`SYSTEMROOT`/`WINDIR`/`PYTHONHASHSEED=0`), melengkapi `python/.venv`, menuntaskan antrean worker (`queue:work`), mencatat heartbeat `system:heartbeat`, menambahkan fallback probe tulis storage Windows, serta memformalkan matriks penilaian 6 subsistem pada [`LAPORAN_KEGIATAN_PERIODE_4_MAGANGHUB.md` §5](./LAPORAN_KEGIATAN_PERIODE_4_MAGANGHUB.md#5-observabilitas--parameter-penilaian-kesehatan-sistem-adminsystem-health) hingga status optimal **100% (`6/6 healthy`)**.
+  - **Rincian Aktivitas Stok Dashboard (`/barang`):** Meningkatkan tabel di bawah grafik *Aktivitas Stok* dengan rincian per **Tanggal × Nama Barang** dalam 1 kueri SQL tunggal (`InventoryDashboardService::computeActivity()`).
+
+---
+
 ## 4. Rancang Bangun Arsitektur & Rekayasa Sistem
 
 ### 4.1 Diagram Arsitektur Berjenjang (Layered Enterprise Architecture)
@@ -308,18 +325,22 @@ stateDiagram-v2
 ========================================================================================
                           HASIL AKHIR AUTOMATED TEST SUITE
 ========================================================================================
-  Perintah Uji     : php artisan test
-  Framework Test   : PHPUnit 11.5 (PHP 8.2 / 8.3)
+  Perintah Uji     : php vendor/bin/phpunit --do-not-cache-result
+  Framework Test   : PHPUnit 11.5.56 (PHP 8.3.37)
   Konfigurasi DB   : SQLite in-memory (:memory:)
-  Total Test Cases : 570+ PASSED (100% HIJAU)
-  Total Assertions : > 6.300 Assertions Terverifikasi
-  Python Test Suite: 59 PASSED (100% HIJAU)
+  Total Test Cases : 603 PASSED (100% HIJAU)
+  Total Assertions : 6.906 Assertions Terverifikasi
+  Python Test Suite: 64 PASSED (100% HIJAU via python/.venv)
+  Playwright E2E   : 2 PASSED (Alur Pengadaan PO->GRN->Analitik & ML/Webhook/Token)
+  Code Style (PSR) : php vendor/bin/pint --test -> PASSED
+  System Health    : 100% Optimal (6/6 Subsistem Healthy)
   Status Kualitas  : ZERO REGRESSION & ZERO N+1 QUERIES (O(1) Constant Query Count)
 ========================================================================================
 ```
 
 - **Unit Tests (`tests/Unit/`)**: Pengujian logika State Machine PO, pemetaan metadata OCR, dan validasi kontrak integrasi Python.
-- **Feature Tests (`tests/Feature/`)**: Pengujian integrasi end-to-end mencakup database, form request, service layer, proteksi konkurensi (atomic lock, deadlock recovery), UI responsif, analitik inventaris & pengadaan (`ProcurementAnalyticsDashboardTest`), Smart Restock SLA & Barcode Scanner GRN (`PurchaseOrderSmartRestockIntegrationTest`), Three-Way Matching OCR, Vendor Performance & SLA Exports (`ThreeWayMatchingAndSupplierPerformanceTest`), dan benchmark performa ($O(1)$ anti N+1).
+- **Feature Tests (`tests/Feature/`)**: Pengujian integrasi end-to-end mencakup database, form request, service layer, proteksi konkurensi (atomic lock, deadlock recovery), UI responsif, kontrak RESTful API v1 & dokumentasi OpenAPI (`ApiV1*`, `ApiEndpointsSecurityTest`, `ApiDocumentationTest`), Webhook HMAC & Integrasi (`PurchaseOrderWebhookAndIntegrationTest`), System Health & DevOps (`EnterpriseLabelExportAndHealthCheckTest`, `DomainAnalyticsAndDevOpsHardeningTest`, `Phase5ScalabilityAndObservabilityTest`), gudang 3-tier & foto bersama (`WarehouseCrudTest`, `BarangPhotoTest`), serta benchmark performa ($O(1)$ anti N+1).
+- **Playwright Browser E2E (`tests/e2e/critical-procurement-flow.spec.mjs`)**: Verifikasi langsung interaksi Chromium untuk alur PO -> Maker-Checker Approval -> Barcode GRN Scanner -> Analitik serta Prediksi Backtesting ML & Pusat Integrasi Webhook/Token (`2/2` lulus, `0` page error).
 - **Standar Kode (PSR-12)**: 100% berkas PHP terformat rapi sesuai standar resmi Laravel Pint.
 - **Keamanan Kueri**: 100% bebas dari query mentah di Controller (*Zero Raw SQL*), mengeliminasi risiko injeksi SQL secara menyeluruh.
 
@@ -327,5 +348,5 @@ stateDiagram-v2
 
 ### Pernyataan Penutupan & Pengesahan
 
-Seluruh pencapaian yang tertulis dalam portofolio ini merupakan hasil kerja nyata yang telah diselesaikan, terverifikasi oleh 482+ test cases otomatis yang lulus 100%, serta siap diajukan sebagai bukti pemenuhan target kompetensi program **MagangHub Kemnaker RI**. Dokumen ini akan terus diperbarui secara berkala mengikuti seluruh modul tugas berikutnya hingga periode magang selesai.
+Seluruh pencapaian yang tertulis dalam portofolio ini merupakan hasil kerja nyata yang telah diselesaikan hingga Periode 4 (1 Desember 2026), terverifikasi oleh **603 PHPUnit test cases (6.906 assertions)**, **64 unit test Python**, **2 skenario E2E Playwright**, serta **Laravel Pint** yang seluruhnya lulus 100%, dan siap diajukan sebagai bukti pemenuhan target kompetensi program **MagangHub Kemnaker RI**. Dokumen ini akan terus diperbarui secara berkala mengikuti seluruh modul tugas berikutnya hingga periode magang selesai.
 

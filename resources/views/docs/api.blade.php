@@ -901,7 +901,7 @@
                 <div class="quickstart-grid">
                     <div class="quickstart-step">
                         <strong>1. Login API</strong>
-                        Buka <code>POST /api/v1/auth/login</code>, klik <em>Try it out</em>, lalu kirim kredensial.
+                        Buka <code>POST /api/v1/auth/login</code> (mode <em>Try it out</em> aktif otomatis), isi kredensial pada <em>Request body</em>, lalu klik <em>Execute</em>.
                     </div>
                     <div class="quickstart-step">
                         <strong>2. Salin Bearer Token</strong>

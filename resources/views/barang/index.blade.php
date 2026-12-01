@@ -41,7 +41,56 @@
         <div id="stock-chart-wrap" class="stock-chart-wrap" @if(! $stockActivity['has_activity']) hidden @endif><canvas id="stock-activity-chart" role="img" aria-label="Grafik batang aktivitas stok masuk dan keluar selama 7 hari"></canvas></div>
         <div id="stock-chart-empty" @if($stockActivity['has_activity']) hidden @endif><x-ui.empty-state icon="ti-bar-chart" title="Belum ada aktivitas stok" description="Transaksi barang masuk dan keluar pada periode ini belum tersedia." /></div>
         <p id="stock-chart-status" class="chart-feedback" role="status" aria-live="polite" hidden></p>
-        <details class="activity-data-alternative"><summary>Lihat data aktivitas dalam bentuk tabel</summary><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Tanggal</th><th class="text-end">Masuk</th><th class="text-end">Keluar</th></tr></thead><tbody id="stock-activity-table">@foreach($stockActivity['dates'] as $index => $date)<tr><td>{{ $date }}</td><td class="text-end">{{ number_format($stockActivity['masuk'][$index], 0, ',', '.') }}</td><td class="text-end">{{ number_format($stockActivity['keluar'][$index], 0, ',', '.') }}</td></tr>@endforeach</tbody></table></div></details>
+        <details class="activity-data-alternative">
+            <summary>Lihat data aktivitas dalam bentuk tabel</summary>
+            <div class="table-responsive">
+                <table class="table table-sm activity-breakdown-table">
+                    <thead>
+                        <tr>
+                            <th>Tanggal</th>
+                            <th>Nama Barang</th>
+                            <th class="text-end">Masuk</th>
+                            <th class="text-end">Keluar</th>
+                        </tr>
+                    </thead>
+                    <tbody id="stock-activity-table">
+                        @forelse($stockActivity['item_rows'] ?? [] as $row)
+                            <tr>
+                                <td class="text-nowrap">{{ $row['date'] }}</td>
+                                <td>
+                                    @if(!empty($row['url']))
+                                        <a href="{{ $row['url'] }}" class="fw-semibold text-decoration-none">{{ $row['nama_barang'] }}</a>
+                                    @else
+                                        <span class="fw-semibold text-muted">{{ $row['nama_barang'] }}</span>
+                                    @endif
+                                    @if(!empty($row['kode_barang']))
+                                        <small class="d-block text-muted">{{ $row['kode_barang'] }}</small>
+                                    @endif
+                                </td>
+                                <td class="text-end {{ $row['masuk'] > 0 ? 'text-success fw-semibold' : 'text-muted' }}">{{ number_format($row['masuk'], 0, ',', '.') }}</td>
+                                <td class="text-end {{ $row['keluar'] > 0 ? 'text-warning fw-semibold' : 'text-muted' }}">{{ number_format($row['keluar'], 0, ',', '.') }}</td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="4" class="text-center text-muted py-3">Belum ada aktivitas barang masuk atau keluar pada periode ini.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            @php
+                $shownActivityRows = count($stockActivity['item_rows'] ?? []);
+                $totalActivityRows = (int) ($stockActivity['total_item_rows'] ?? $shownActivityRows);
+            @endphp
+            <div class="activity-table-footer">
+                <small id="stock-activity-table-note" class="text-muted" @if($totalActivityRows <= $shownActivityRows) hidden @endif>
+                    Menampilkan {{ number_format($shownActivityRows, 0, ',', '.') }} dari {{ number_format($totalActivityRows, 0, ',', '.') }} baris aktivitas terbaru.
+                </small>
+                @can('view-stock-reports')
+                    <a href="{{ route('stock-mutations.index') }}" class="small fw-semibold text-decoration-none ms-auto">Lihat laporan mutasi lengkap &rarr;</a>
+                @endcan
+            </div>
+        </details>
     </x-ui.card>
     <x-ui.card class="attention-card">
         <div class="dashboard-panel-heading"><div><h2>Pusat Perhatian</h2><p>Tindakan yang perlu diprioritaskan saat ini.</p></div><x-ui.badge variant="{{ $attentionItems->isEmpty() ? 'success' : 'warning' }}">{{ $attentionItems->count() }} perhatian</x-ui.badge></div>

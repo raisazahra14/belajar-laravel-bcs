@@ -51,23 +51,23 @@
         <td class="text-right text-nowrap">
             {{ $prediction->current_stock }} {{ $prediction->barang->satuan }}
             @if(($summary['incoming_po_stock'] ?? 0) > 0)
-                <small class="d-block text-info">+{{ $summary['incoming_po_stock'] }} PO terbuka</small>
+                <small class="d-block text-info mt-1">+{{ $summary['incoming_po_stock'] }} PO terbuka</small>
             @endif
         </td>
         <td class="text-nowrap">{{ $ui['available'] ? ($ui['depletion_date']?->format('d/m/Y') ?? 'Belum tersedia') : '—' }}</td>
         <td class="text-right text-nowrap">
             {{ $ui['available'] ? $prediction->recommended_restock.' '.$prediction->barang->satuan : '—' }}
             @if($ui['available'] && $prediction->recommended_restock > 0 && $recSupplier)
-                <small class="d-block text-muted mt-1" title="{{ $vendorRec['recommendation_reason'] ?? '' }}">
+                <small class="d-flex align-items-center justify-content-end flex-wrap gap-1 text-muted mt-1" title="{{ $vendorRec['recommendation_reason'] ?? '' }}">
                     <span class="badge bg-{{ $recMetrics['sla_variant'] ?? 'secondary' }} text-white" style="font-size: 0.68rem;">{{ $recMetrics['sla_label'] ?? 'SLA' }}</span>
-                    {{ \Illuminate\Support\Str::limit($recSupplier->nama_supplier, 22) }}
+                    <span>{{ \Illuminate\Support\Str::limit($recSupplier->nama_supplier, 22) }}</span>
                 </small>
             @endif
         </td>
         <td class="text-right">
             {{ $ui['confidence'] === null ? '—' : $ui['confidence_label'] }}
             @if(!empty($ui['backtesting']['available']))
-                <small class="d-block text-muted" title="Evaluasi backtesting historis ({{ $ui['backtesting']['holdout_days'] }} hari)">
+                <small class="d-block text-muted mt-1" title="Evaluasi backtesting historis ({{ $ui['backtesting']['holdout_days'] }} hari)">
                     MAPE {{ $ui['backtesting']['mape_label'] }} · RMSE {{ $ui['backtesting']['rmse_label'] }}
                 </small>
             @endif
@@ -86,7 +86,7 @@
         <div class="p-3 mb-3 rounded border bg-white" data-backtesting-panel>
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
                 <div>
-                    <span class="text-uppercase small fw-bold text-primary d-block">Evaluasi Backtesting Otomatis (Holdout Historis)</span>
+                    <span class="text-uppercase small fw-bold text-primary d-block mb-1">Evaluasi Backtesting Otomatis (Holdout Historis)</span>
                     @if($bt['available'])
                         <small class="text-muted">Uji mundur {{ $bt['holdout_days'] }} hari terakhir terhadap {{ $bt['train_days'] }} hari data latih · Model aktif: <strong>{{ $ui['model_label'] }}</strong></small>
                     @else
@@ -100,26 +100,26 @@
             @if($bt['available'])
                 <div class="row g-2 small">
                     <div class="col-sm-3">
-                        <div class="p-2 rounded bg-light border">
-                            <span class="text-muted d-block">MAPE (Horizon)</span>
+                        <div class="p-2 px-3 rounded bg-light border h-100">
+                            <span class="text-muted d-block mb-1">MAPE (Horizon)</span>
                             <strong>{{ $bt['mape_label'] }}</strong>
                         </div>
                     </div>
                     <div class="col-sm-3">
-                        <div class="p-2 rounded bg-light border">
-                            <span class="text-muted d-block">RMSE Harian</span>
+                        <div class="p-2 px-3 rounded bg-light border h-100">
+                            <span class="text-muted d-block mb-1">RMSE Harian</span>
                             <strong>{{ $bt['rmse_label'] }} unit</strong>
                         </div>
                     </div>
                     <div class="col-sm-3">
-                        <div class="p-2 rounded bg-light border">
-                            <span class="text-muted d-block">MAE Harian</span>
+                        <div class="p-2 px-3 rounded bg-light border h-100">
+                            <span class="text-muted d-block mb-1">MAE Harian</span>
                             <strong>{{ $bt['mae_label'] }} unit</strong>
                         </div>
                     </div>
                     <div class="col-sm-3">
-                        <div class="p-2 rounded bg-light border">
-                            <span class="text-muted d-block">Aktual vs Prediksi Holdout</span>
+                        <div class="p-2 px-3 rounded bg-light border h-100">
+                            <span class="text-muted d-block mb-1">Aktual vs Prediksi Holdout</span>
                             <strong>{{ number_format((float) ($bt['actual_total'] ?? 0), 1, ',', '.') }} vs {{ number_format((float) ($bt['predicted_total'] ?? 0), 1, ',', '.') }} {{ $prediction->barang->satuan }}</strong>
                         </div>
                     </div>
@@ -157,13 +157,13 @@
         <div class="p-3 mb-3 rounded border bg-light" data-sla-vendor-recommendation>
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
                 <div>
-                    <span class="text-uppercase small fw-bold text-primary d-block">Smart Restock AI + Best Vendor SLA</span>
+                    <span class="text-uppercase small fw-bold text-primary d-block mb-1">Smart Restock AI + Best Vendor SLA</span>
                     <strong>{{ $recSupplier->nama_supplier }}</strong> <span class="text-muted small">({{ $recSupplier->kode_supplier }})</span>
                     @if($vendorRec['is_sla_upgrade'] ?? false)
                         <span class="badge bg-info text-dark ms-1">Rekomendasi Terbaik SLA</span>
                     @endif
                 </div>
-                <div class="d-flex align-items-center gap-2">
+                <div class="d-flex align-items-center flex-wrap gap-2">
                     <span class="badge bg-{{ $recMetrics['sla_variant'] ?? 'secondary' }}">{{ $recMetrics['sla_label'] ?? 'Belum Ada Data' }}</span>
                     @if(($recMetrics['total_po'] ?? 0) > 0)
                         <span class="badge bg-white text-dark border">Skor SLA: {{ number_format((float) $recMetrics['performance_score'], 1, ',', '.') }}%</span>
@@ -172,7 +172,7 @@
                     @endif
                 </div>
             </div>
-            <p class="small text-muted mb-0">{{ $vendorRec['recommendation_reason'] }}</p>
+            <p class="small text-muted mb-0 lh-base">{{ $vendorRec['recommendation_reason'] }}</p>
         </div>
         @endif
         <details class="prediction-technical-audit"><summary>Rincian teknis dan audit</summary><dl><dt>Metode teknis</dt><dd><code>{{ $ui['technical_method'] }}</code></dd><dt>Minimal histori</dt><dd>{{ $summary['minimum_history_days'] ?? 30 }} hari</dd><dt>Status analisis</dt><dd>{{ $summary['analysis_status'] ?? $prediction->analysis_status ?? 'Tidak tersedia' }}</dd><dt>Fallback</dt><dd>{{ ($summary['fallback_used'] ?? false) ? 'Digunakan' : 'Tidak digunakan' }}</dd></dl></details>

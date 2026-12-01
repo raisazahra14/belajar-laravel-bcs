@@ -456,9 +456,19 @@ class SystemHealthService
         $executableWorks = false;
 
         if ($probeProcess) {
+            $probeEnv = [];
+            if (PHP_OS_FAMILY === 'Windows') {
+                $windowsDirectory = getenv('SystemRoot') ?: 'C:\\Windows';
+                $probeEnv = [
+                    'SYSTEMROOT' => $windowsDirectory,
+                    'WINDIR' => $windowsDirectory,
+                    'PYTHONHASHSEED' => '0',
+                ];
+            }
+
             try {
                 $probeScript = 'import importlib.util, json, sys; print(json.dumps({"version": f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}", "packages": {"numpy": importlib.util.find_spec("numpy") is not None, "sklearn": importlib.util.find_spec("sklearn") is not None, "cv2": importlib.util.find_spec("cv2") is not None, "pymupdf": (importlib.util.find_spec("pymupdf") is not None or importlib.util.find_spec("fitz") is not None), "pytesseract": importlib.util.find_spec("pytesseract") is not None}}))';
-                $probeResult = Process::timeout(4)->run([$configuredExecutable, '-c', $probeScript]);
+                $probeResult = Process::timeout(6)->env($probeEnv)->run([$configuredExecutable, '-c', $probeScript]);
                 if ($probeResult->successful()) {
                     $decoded = json_decode(trim($probeResult->output()), true);
                     if (is_array($decoded) && isset($decoded['packages']) && is_array($decoded['packages'])) {
@@ -477,7 +487,7 @@ class SystemHealthService
 
             if (! $executableWorks) {
                 try {
-                    $result = Process::timeout(4)->run([$configuredExecutable, '--version']);
+                    $result = Process::timeout(6)->env($probeEnv)->run([$configuredExecutable, '--version']);
                     if ($result->successful()) {
                         $executableWorks = true;
                         $pythonVersion = trim($result->output() ?: $result->errorOutput());
@@ -550,6 +560,7 @@ class SystemHealthService
         if ($configuredExecutable !== '' && is_file($configuredExecutable)) {
             $binDir = dirname($configuredExecutable);
             $venvRoot = dirname($binDir);
+            $appendFromRoot($binDir);
             $appendFromRoot($venvRoot);
         }
 
@@ -751,11 +762,11 @@ class SystemHealthService
 
         $appStoragePath = storage_path('app');
         $localWritable = is_dir($localPath)
-            ? is_writable($localPath)
-            : (is_dir($appStoragePath) && is_writable($appStoragePath));
+            ? $this->isDirectoryWritable($localPath)
+            : $this->isDirectoryWritable($appStoragePath);
         $publicWritable = is_dir($publicPath)
-            ? is_writable($publicPath)
-            : (is_dir($appStoragePath) && is_writable($appStoragePath));
+            ? $this->isDirectoryWritable($publicPath)
+            : $this->isDirectoryWritable($appStoragePath);
         $symlinkExists = file_exists($publicSymlink) || is_link($publicSymlink);
 
         $freeBytes = @disk_free_space(base_path());
@@ -774,11 +785,17 @@ class SystemHealthService
             $status = 'warning';
         }
 
+        $writableSummary = match (true) {
+            ! $localWritable || ! $publicWritable => 'Izin Tulis Storage Bermasalah',
+            ! $symlinkExists => 'Symlink Public Belum Terhubung',
+            default => 'Local & Public Writable',
+        };
+
         return [
             'name' => 'Storage & File System Readiness',
             'status' => $status,
             'summary' => ($freeGb !== null ? "Sisa Ruang: {$freeGb} GB dari {$totalGb} GB" : 'Storage Aktif')
-                .' · Local & Public Writable',
+                ." · {$writableSummary}",
             'metrics' => [
                 'local_disk_writable' => $localWritable,
                 'public_disk_writable' => $publicWritable,
@@ -793,5 +810,36 @@ class SystemHealthService
                     ? 'Jalankan php artisan storage:link agar aset publik dapat diakses.'
                     : 'Periksa izin tulis (chmod/permission) pada folder storage/app.'),
         ];
+    }
+
+    /**
+     * Verify directory writability with an atomic write probe fallback on Windows.
+     */
+    protected function isDirectoryWritable(string $path): bool
+    {
+        if ($path === '' || ! is_dir($path)) {
+            return false;
+        }
+
+        if (is_writable($path)) {
+            return true;
+        }
+
+        if (PHP_OS_FAMILY !== 'Windows') {
+            return false;
+        }
+
+        try {
+            $probe = rtrim($path, '/\\').DIRECTORY_SEPARATOR.'.health_probe_'.bin2hex(random_bytes(6)).'.tmp';
+            if (@file_put_contents($probe, '1') !== false) {
+                @unlink($probe);
+
+                return true;
+            }
+        } catch (Throwable) {
+            return false;
+        }
+
+        return false;
     }
 }
