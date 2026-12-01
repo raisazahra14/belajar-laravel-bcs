@@ -156,6 +156,49 @@ class BarangPhotoTest extends TestCase
         $this->actingAs($user)->get('/barang/'.$barang->id)->assertOk()->assertSee('Ilustrasi katalog otomatis')->assertSee('background-position: 0% 0%', false);
     }
 
+    public function test_updating_barang_photo_keeps_shared_file_when_other_barang_still_references_it(): void
+    {
+        Storage::fake('public');
+        $admin = User::factory()->create(['role' => 'admin']);
+        $sharedPath = UploadedFile::fake()->image('shared.webp')->store('barang', 'public');
+
+        $first = Barang::create([
+            'kode_barang' => 'SHR-1',
+            'nama_barang' => 'Barang Bersama 1',
+            'kategori' => 'ATK',
+            'stok' => 5,
+            'satuan' => 'Pcs',
+            'lokasi' => 'Rak A',
+            'foto_barang' => $sharedPath,
+        ]);
+        $second = Barang::create([
+            'kode_barang' => 'SHR-2',
+            'nama_barang' => 'Barang Bersama 2',
+            'kategori' => 'ATK',
+            'stok' => 5,
+            'satuan' => 'Pcs',
+            'lokasi' => 'Rak B',
+            'foto_barang' => $sharedPath,
+        ]);
+
+        $this->actingAs($admin)->put('/barang/'.$first->id, [
+            'nama_barang' => 'Barang Bersama 1',
+            'kategori' => 'ATK',
+            'stok' => 5,
+            'satuan' => 'Pcs',
+            'lokasi' => 'Rak A',
+            'foto_barang' => UploadedFile::fake()->image('baru-1.webp'),
+        ])->assertRedirect('/barang');
+
+        Storage::disk('public')->assertExists($sharedPath);
+        Storage::disk('public')->assertExists($first->fresh()->foto_barang);
+
+        $second->delete();
+        $this->actingAs($admin)->delete('/barang-trash/'.$second->id)->assertRedirect();
+
+        Storage::disk('public')->assertMissing($sharedPath);
+    }
+
     private function defaultWarehouseId(): int
     {
         return Warehouse::where('kode_gudang', Warehouse::DEFAULT_CODE)->value('id');

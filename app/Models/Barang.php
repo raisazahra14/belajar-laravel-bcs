@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class Barang extends Model
 {
@@ -321,5 +322,24 @@ class Barang extends Model
         $rows = ['0%', '50%', '100%'];
 
         return $columns[$index % 4].' '.$rows[intdiv($index, 4)];
+    }
+
+    /**
+     * Hapus file foto dari disk publik hanya jika tidak lagi dirujuk oleh barang lain (termasuk di Tong Sampah).
+     */
+    public static function deletePhotoIfUnreferenced(?string $path, ?int $ignoreBarangId = null): void
+    {
+        if (! is_string($path) || $path === '') {
+            return;
+        }
+
+        $stillReferenced = static::withTrashed()
+            ->where('foto_barang', $path)
+            ->when($ignoreBarangId !== null, fn (Builder $query) => $query->whereKeyNot($ignoreBarangId))
+            ->exists();
+
+        if (! $stillReferenced) {
+            Storage::disk('public')->delete($path);
+        }
     }
 }

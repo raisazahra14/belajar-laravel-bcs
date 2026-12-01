@@ -14,13 +14,27 @@ class Warehouse extends Model
 
     public const DEFAULT_CODE = 'GDG-UTAMA';
 
+    public const TYPE_CENTRAL = 'central_warehouse';
+
+    public const TYPE_REGIONAL_HUB = 'regional_hub';
+
+    public const TYPE_OPERATIONAL_BRANCH = 'operational_branch';
+
+    public const TYPE_LABELS = [
+        self::TYPE_CENTRAL => 'Central Warehouse',
+        self::TYPE_REGIONAL_HUB => 'Regional Distribution Hub',
+        self::TYPE_OPERATIONAL_BRANCH => 'Gudang Operasional / Cabang',
+    ];
+
     protected $attributes = [
+        'tipe_gudang' => self::TYPE_OPERATIONAL_BRANCH,
         'is_active' => true,
     ];
 
     protected $fillable = [
         'kode_gudang',
         'nama_gudang',
+        'tipe_gudang',
         'alamat',
         'keterangan',
         'is_active',
@@ -60,5 +74,25 @@ class Warehouse extends Model
             'id',
             'id',
         );
+    }
+
+    /**
+     * Label hierarki operasional gudang untuk tampilan UI.
+     */
+    public function typeLabel(): string
+    {
+        return self::TYPE_LABELS[$this->tipe_gudang] ?? self::TYPE_LABELS[self::TYPE_OPERATIONAL_BRANCH];
+    }
+
+    /**
+     * Varian badge UI yang merepresentasikan tier hierarki gudang.
+     */
+    public function typeBadgeVariant(): string
+    {
+        return match ($this->tipe_gudang) {
+            self::TYPE_CENTRAL => 'primary',
+            self::TYPE_REGIONAL_HUB => 'info',
+            default => 'secondary',
+        };
     }
 }

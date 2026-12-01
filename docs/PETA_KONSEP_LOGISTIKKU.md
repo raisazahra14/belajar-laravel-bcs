@@ -31,9 +31,10 @@ Browser tidak mengakses database atau Python secara langsung. Laravel memeriksa 
 | Perlindungan | Maksimal lima kegagalan per kombinasi email/IP selama 60 detik. |
 | Remember-me | Mempertahankan login pada perangkat pengguna bila dipilih. |
 | Logout | Menghapus session dan mengganti token CSRF. |
-| Role | Admin, Manager, dan Staff menentukan fitur yang dapat dijalankan. |
+| Reset sesi | Command `php artisan auth:reset-sessions` mengosongkan `remember_token` seluruh user dan membersihkan sesi aktif (via `AuthSessionResetService`). |
+| Role | Admin, Manager, dan Staff menentukan fitur yang dapat dijalankan melalui Gate (`manage-barang`, `view-business-analytics`, `view-financials`, `view-all-verifications`, `update-stock`, `view-stock-reports`, `reverse-stock`, `run-stock-prediction`, `approve-restock`) dan Policy (`PurchaseOrderPolicy`, `DocumentVerificationPolicy`). |
 
-Kredensial demo tidak ditampilkan pada halaman login. Middleware `auth`, middleware `role`, Laravel Gate, Form Request, dan pemeriksaan kepemilikan dokumen tetap menegakkan akses di server.
+Kredensial demo tidak ditampilkan pada halaman login. Middleware `auth`, middleware `role`, Laravel Gate, Form Request, dan pemeriksaan kepemilikan dokumen tetap menegakkan akses di server. Staff dibatasi dengan mode *blind receiving* sehingga kolom finansial (`harga_beli`, `harga_satuan`, `total_biaya`, `unit_cost`) disembunyikan di UI maupun API Resource.
 
 ## 3. Master barang, supplier, dan gudang
 
@@ -49,9 +50,10 @@ flowchart TD
 
 ### Barang
 
-- Menyimpan kode otomatis `BRG-######`, nama, kategori, satuan, lokasi, stok total, harga beli, foto, estimasi pemakaian harian, dan lead time.
+- Menyimpan kode otomatis `BRG-######`, nama, kategori, satuan, lokasi, stok total, harga beli, foto (disimpan ke disk `public` lewat tautan `public/storage` → `storage/app/public`), estimasi pemakaian harian, dan lead time.
 - Semua role dapat melihat, mencari, memfilter, dan membuka detail.
 - Admin dapat menambah, mengubah, soft delete, restore, dan menghapus permanen jika tidak memiliki dependensi.
+- Penggantian foto saat edit maupun penghapusan permanen di Tong Sampah memakai `Barang::deletePhotoIfUnreferenced()` agar file fisik tidak terhapus bila masih dipakai SKU lain.
 - Stok tidak diubah dari form edit barang; perubahan harus melalui transaksi stok.
 
 ### Supplier
@@ -63,10 +65,11 @@ flowchart TD
 
 ### Gudang
 
-- Menyimpan kode, nama, alamat, catatan, status aktif, dan soft delete.
-- Migration menyediakan `GDG-UTAMA`, `GDG-A`, `GDG-B`, dan `GDG-C` secara aman/idempoten.
+- Menyimpan kode, nama, hierarki operasional (`tipe_gudang`: `central_warehouse`, `regional_hub`, `operational_branch`), alamat, keterangan fungsi operasional, status aktif, dan soft delete.
+- Jaringan operasional standar mencakup 10 gudang aktif lintas 3 tier (2 *Central Warehouse*: `GDG-UTAMA`, `GDG-CKR-01`; 3 *Regional Distribution Hub*: `GDG-MRD-02`, `GDG-TNG-03`, `GDG-SBY-04`; 5 *Gudang Operasional / Cabang*: `GDG-A`, `GDG-B`, `GDG-C`, `GDG-CAB-1`, `GDG-CAB-2`), dengan pengurutan daftar otomatis berdasarkan tier hierarki dan filter per `tipe_gudang`.
 - `warehouse_stocks` menyimpan saldo unik setiap pasangan barang-gudang beserta metadata lokasi fisik rak (`zone`, `rack_location`, `bin_code`) dan `stok_minimum` per gudang yang dapat diperbarui melalui `PATCH /barang/{barang}/warehouses/{warehouse}/settings`.
-- Semua role dapat melihat daftar/detail saldo dan lokasi rak; Admin & Manager dapat memperbarui konfigurasi rak/stok minimum gudang; Admin dapat CRUD master gudang.
+- Query indeks dan detail gudang mengecualikan barang soft-deleted (`whereHas('barang')`) sehingga perhitungan Jenis Barang (SKU) dan Total Kuantitas tetap akurat; halaman detail juga menampilkan ringkasan serta 10 riwayat transaksi/mutasi terakhir gudang tersebut.
+- Semua role dapat melihat daftar/detail saldo, lokasi rak, dan mutasi gudang; Admin & Manager dapat memperbarui konfigurasi rak/stok minimum gudang; Admin dapat CRUD master gudang.
 
 ## 4. Stok masuk dan keluar
 
@@ -159,7 +162,7 @@ Admin dapat mengekspor inventaris aktif ke CSV, XLSX, atau PDF. Barang dalam Ton
 
 ### Analitik bisnis & pengadaan
 
-Khusus Admin (`/analytics`):
+Dapat diakses oleh **Admin dan Manager** (`/analytics`, melalui Gate `view-business-analytics` & `view-financials`; **Staff** dibatasi mode *blind receiving* tanpa akses modul analitik maupun nilai finansial):
 
 - **Tab 1 — Analitik Inventaris & Mutasi**:
   - mutasi periodik;
@@ -213,7 +216,7 @@ Kegunaan fitur:
 - menyediakan antarmuka **Dual-Pane AI Review Workspace** (`/verifications/{id}`) dengan *Sticky Document Inspector* (zoom interaktif) dan kartu KPI *Three-Way Matching* PO;
 - menyediakan koreksi metadata, retry, reprocess, download, audit, dan notifikasi.
 
-File PDF/JPG/JPEG/PNG maksimum 10 MiB disimpan privat. Manager/Staff hanya dapat mengakses dokumen sendiri; Admin dapat mengakses semua. Hasil OCR bukan keputusan hukum dan tetap perlu pemeriksaan manusia.
+File PDF/JPG/JPEG/PNG maksimum 10 MiB disimpan privat. Melalui `DocumentVerificationPolicy`, **Staff** hanya dapat mengakses dokumen miliknya sendiri, **Manager** dapat melihat seluruh dokumen verifikasi lintas pengguna (*read-only* via `view-all-verifications`), dan **Admin** atau pemilik dokumen dapat menjalankan aksi mutasi (proses OCR, retry, reprocess, koreksi metadata). Hasil OCR bukan keputusan hukum dan tetap perlu pemeriksaan manusia.
 
 ## 11. Prediksi stok & Smart Restock berbasis SLA Vendor
 
@@ -236,13 +239,13 @@ flowchart TD
     SLA --> N[1-Click Create PO & Notifikasi]
 ```
 
-Prediksi menghasilkan status Aman, Waspada, Perlu Restock, Mendesak, atau Perlu Ditinjau beserta kebutuhan, tanggal minimum/habis, safety stock, jumlah restock, metode, confidence, dan alasan. Perhitungan memfilter mutasi operasional efektif (`StokTransaction::effectiveOperational()`), menjumlahkan stok pesanan terbuka (`incoming_po_stock` dari PO `approved`/`partially_received`), dan memakai ambang minimum dinamis `Barang::effectiveMinimumStock()` (`max(5, SUM(warehouse_stocks.stok_minimum))`).
+Prediksi menghasilkan status Aman, Waspada, Perlu Restock, Mendesak, atau Perlu Ditinjau beserta kebutuhan, tanggal minimum/habis, safety stock, jumlah restock, metode, confidence, dan alasan. Perhitungan memfilter mutasi operasional efektif (`StokTransaction::effectiveOperational()`), menjumlahkan stok pesanan terbuka (`incoming_po_stock` dari PO `approved`/`partially_received`), dan memakai ambang minimum dinamis `Barang::effectiveMinimumStock()` (`max(5, SUM(warehouse_stocks.stok_minimum))`). Selain itu, `python/stock_predictor.py` menjalankan **Backtesting Kandidat Model** (*train/holdout* untuk `simple_average`, `linear_regression`, dan `seasonal_exponential_smoothing` bila histori $\ge 14$ hari dan $\ge 4$ hari transaksi keluar) untuk menghitung metrik **`MAPE` (`window_mape`, `daily_mape`)**, **`sMAPE`**, **`RMSE`**, **`MAE`**, serta **`accuracy_grade`** (`Tinggi` $\le 15\%$, `Sedang` $\le 35\%$, `Rendah` $> 35\%$) yang ditampilkan pada tabel perbandingan kandidat di `/prediksi-stok`.
 
 Semua role dapat melihat hasil. Admin/Manager dapat menjalankan analisis, melihat proses, menerapkan rekomendasi ke form stok masuk, atau menekan tombol **`1-Click Create PO`** yang secara otomatis memilih vendor dengan skor kepatuhan SLA tertinggi (`COMPLIANT`, *On-Time Delivery* terbaik) dan mengisi form PO (`/purchase-orders/create?from_prediction={id}`). Perubahan `stok_minimum` gudang atau status PO juga otomatis memicu penjadwalan ulang prediksi. Prediksi tidak pernah mengubah stok secara otomatis.
 
 ## 12. Pengadaan barang (Purchase Order, Goods Receipt, Three-Way Matching & SLA Vendor)
 
-- **Purchase Order (`PO-YYYYMMDD-XXXX`)**: Dikelola melalui state machine 7 status (`Draft`, `Pending Approval`, `Approved`, `Rejected`, `Partially Received`, `Completed`, `Cancelled`) dengan prinsip *Separation of Duty* (*Maker-Checker*).
+- **Purchase Order (`PO-YYYYMMDD-XXXX`)**: Dikelola melalui state machine 7 status (`Draft`, `Pending Approval`, `Approved`, `Rejected`, `Partially Received`, `Completed`, `Cancelled`) dengan prinsip *Separation of Duty* (*Maker-Checker*). Kolom finansial (`harga_satuan`, `total_biaya`, `unit_cost`, belanja bulanan) dijaga dengan *Blind Receiving* (`view-financials`) sehingga tidak ditampilkan kepada Staff gudang.
 - **Goods Receipt Note (`GRN-YYYYMMDD-XXXX`) & Scanner Barcode/QR**: Penerimaan fisik bertahap atau penuh yang atomik menambah saldo `warehouse_stocks` dan membukukan `stok_transactions`. Dilengkapi **Pemindai Barcode / QR Code (`BRG-######`)** di dalam modal `#goodsReceiptModal` (via kamera `BarcodeDetector` maupun *USB/Bluetooth Scanner*) untuk menaikkan kuantitas tiba secara otomatis sesuai *step increment* tanpa risiko salah input.
 - **Three-Way Matching**: Mencocokkan PO, penerimaan fisik GRN, dan tagihan Invoice/Surat Jalan hasil OCR untuk mendeteksi selisih kuantitas atau harga satuan.
 - **Vendor Performance & SLA Governance (`/suppliers/performance`)**: Menghitung *On-Time Delivery Rate*, *Fulfillment Rate*, *Discrepancy Rate*, distribusi keterlambatan, dan status kepatuhan SLA (`COMPLIANT`, `WARNING`, `BREACHED`), lengkap dengan ekspor ke Excel (`.xlsx`), CSV, dan PDF Landscape.
@@ -266,14 +269,17 @@ Badge diperbarui melalui polling endpoint internal. Pengguna dapat membuka sumbe
 | Master | `barang`, `suppliers`, `warehouses`, `warehouse_stocks` |
 | Transaksi | `stok_transactions`, `stok_transaction_actors`, `stok_histories` |
 | Pengadaan | `purchase_orders`, `purchase_order_items`, `purchase_order_status_histories`, `goods_receipts`, `goods_receipt_items` |
+| Integrasi & Webhook | `webhook_endpoints`, `webhook_deliveries` |
 | OCR | `document_verifications`, `document_verification_audits`, `notifications` |
 | Prediksi | `stock_predictions`, `stock_prediction_processes`, `stock_prediction_notifications`, `stock_prediction_notification_reads` |
 | Infrastruktur | `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs`, `migrations`, `personal_access_tokens` |
 
-## 14b. RESTful API v1 (`/api/v1/*`) & System Health (`/system-health`)
+## 14b. RESTful API v1 (`/api/v1/*`), Pusat Integrasi (`/admin/integrations`), System Health & E2E
 
-- **RESTful API v1**: Menyediakan 20 path / 21 operasi berotentikasi Laravel Sanctum (`auth:sanctum` + `ability:<scope>`) untuk cek status, login/logout/profil token, baca katalog & cek stok real-time POS, mutasi/transfer/reversal stok, serta siklus penuh Purchase Order & penerimaan fisik GRN barcode. Dilengkapi spesifikasi OpenAPI 3.0.3 (`/docs/openapi.yaml`), portal Swagger UI (`/docs/api`), dan header deprekasi (`Deprecation`, `Sunset`, `Link`) pada rute legacy `/api/*`.
-- **System Health (`/system-health`)**: Memantau kesehatan database (termasuk pendeteksian selisih `barang.stok != SUM(warehouse_stocks.stok)`), heartbeat scheduler (`system:heartbeat`) & queue worker, ketersediaan runtime Python & Tesseract OCR, serta ruang penyimpanan disk secara lintas platform.
+- **RESTful API v1**: Menyediakan 19 path / 26 operasi (24 rute Laravel) berotentikasi Laravel Sanctum (`auth:sanctum` + `ability:<scope>`) untuk cek status, login/logout/profil token, CRUD master barang & cek stok real-time POS, mutasi/transfer/reversal stok, serta siklus penuh Purchase Order & penerimaan fisik GRN barcode. Dilengkapi spesifikasi OpenAPI 3.0.3 (`/docs/openapi.yaml`), portal Swagger UI (`/docs/api`), dan header deprekasi (`Deprecation`, `Sunset`, `Link`) pada rute legacy `/api/*`.
+- **Pusat Integrasi Admin (`/admin/integrations`) & Async Webhook Queue**: Admin dapat mengelola endpoint webhook (`webhook_endpoints`), menguji ping (`webhook.test`), memantau log & mengulang pengiriman gagal (`webhook_deliveries`), serta menerbitkan/mencabut/membersihkan token Sanctum melalui UI. Notifikasi transisi PO dikirim secara asinkron setelah commit via `SendPurchaseOrderWebhook` dengan *exponential backoff* `[10, 60, 300]` detik dan tanda tangan `HMAC-SHA256`.
+- **System Health (`/admin/system-health`)**: Memantau kesehatan database (termasuk pendeteksian selisih `barang.stok != SUM(warehouse_stocks.stok)`), heartbeat scheduler (`system:heartbeat`) & queue worker, ketersediaan runtime Python & Tesseract OCR, serta ruang penyimpanan disk secara lintas platform.
+- **E2E Browser Testing (Playwright)**: Pengujian end-to-end otomatis (`npm run test:e2e`, `tests/e2e/critical-procurement-flow.spec.mjs`) memverifikasi alur kritis pengadaan di browser secara deterministik.
 
 ## 15. Prinsip operasional
 

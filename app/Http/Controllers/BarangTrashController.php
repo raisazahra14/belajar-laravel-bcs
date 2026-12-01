@@ -6,7 +6,6 @@ use App\Models\Barang;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request; // Pastikan Request di-import
 use Illuminate\Support\Facades\DB; // Import DB untuk transaction
-use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class BarangTrashController extends Controller
@@ -33,12 +32,11 @@ class BarangTrashController extends Controller
             return back()->with('error', $this->blockedDeletionMessage($dependencies));
         }
 
-        // Hapus file fisik
-        if ($barang->foto_barang) {
-            Storage::disk('public')->delete($barang->foto_barang);
-        }
+        $photoPath = $barang->foto_barang;
 
         $barang->forceDelete();
+
+        Barang::deletePhotoIfUnreferenced($photoPath);
 
         return back()->with('success', 'Data barang dihapus permanen.');
     }
@@ -78,14 +76,15 @@ class BarangTrashController extends Controller
 
         DB::beginTransaction();
         try {
+            $photoPaths = [];
+
             if ($action === 'force_delete') {
                 // Ambil semua barang yang akan dihapus permanen
                 $barangs = Barang::onlyTrashed()->whereIn('id', $ids)->get();
 
                 foreach ($barangs as $barang) {
-                    // Hapus file foto fisik
                     if ($barang->foto_barang) {
-                        Storage::disk('public')->delete($barang->foto_barang);
+                        $photoPaths[] = $barang->foto_barang;
                     }
 
                     // Eksekusi hapus permanen
@@ -100,6 +99,10 @@ class BarangTrashController extends Controller
             }
 
             DB::commit();
+
+            foreach (array_unique(array_filter($photoPaths)) as $photoPath) {
+                Barang::deletePhotoIfUnreferenced($photoPath);
+            }
 
             // Kembalikan response JSON karena kita akan memanggilnya via AJAX/Fetch API
             return response()->json(['success' => true, 'message' => $message]);

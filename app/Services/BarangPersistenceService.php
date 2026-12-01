@@ -75,7 +75,7 @@ class BarangPersistenceService
         }
 
         if ($newPhoto !== null && is_string($oldPhoto) && $oldPhoto !== '') {
-            Storage::disk('public')->delete($oldPhoto);
+            Barang::deletePhotoIfUnreferenced($oldPhoto, $barang->id);
         }
 
         return $barang->refresh();

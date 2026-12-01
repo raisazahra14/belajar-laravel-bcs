@@ -65,7 +65,8 @@ Mengikuti prinsip *"Organize the API design around resources"* dari Microsoft Le
   - CRUD Master Barang `/api/v1` (khusus `admin` dengan ability `barang:write`): `POST /api/v1/barang`, `PUT/PATCH /api/v1/barang/{barang}`, dan `DELETE /api/v1/barang/{barang}` menggunakan [`BarangPersistenceService`](../app/Services/BarangPersistenceService.php).
   - Siklus Penuh Purchase Order di `/api/v1`: `PUT/PATCH /api/v1/purchase-orders/{purchaseOrder}`, `POST /api/v1/purchase-orders/{purchaseOrder}/submit`, `POST /api/v1/purchase-orders/{purchaseOrder}/approve`, `POST /api/v1/purchase-orders/{purchaseOrder}/reject`, `POST /api/v1/purchase-orders/{purchaseOrder}/revise`, `POST /api/v1/purchase-orders/{purchaseOrder}/withdraw`, dan `POST /api/v1/purchase-orders/{purchaseOrder}/cancel`.
   - Reversal Transaksi Stok di `/api/v1`: `POST /api/v1/stok/{stokTransaction}/reverse` (khusus `admin` & `manager` dengan ability `stok:reverse`).
-  - Outbound Webhook Purchase Order: [`PurchaseOrderWebhookService`](../app/Services/PurchaseOrderWebhookService.php) mengirimkan notifikasi HTTP `POST` bertanda tangan `HMAC-SHA256` (`X-LogistikKu-Signature`) setelah transaksi database commit (`DB::afterCommit`).
+  - Outbound Webhook Purchase Order: [`PurchaseOrderWebhookService`](../app/Services/PurchaseOrderWebhookService.php) & [`SendPurchaseOrderWebhook`](../app/Jobs/SendPurchaseOrderWebhook.php) menjadwalkan dan mengirimkan notifikasi HTTP `POST` asinkron via queue bertanda tangan `HMAC-SHA256` (`X-LogistikKu-Signature`) setelah transaksi database commit (`DB::afterCommit`), didukung tabel `webhook_endpoints`, log `webhook_deliveries`, dan antarmuka **Pusat Integrasi Admin (`/admin/integrations`)**.
+  - Guard Token Profil `auth/me`: [`AuthApiController::me()`](../app/Http/Controllers/Api/V1/AuthApiController.php#L112-L146) memastikan pembacaan `abilities` dan `expires_at` aman saat `currentAccessToken()` bukan instance `PersonalAccessToken` (mis. `TransientToken` saat pengujian `actingAs`).
   - Deprekasi Rute Legacy `/api/*` & Newman CI: Middleware `deprecated.api` (`AddLegacyApiDeprecationHeaders`) menyematkan header `Deprecation: true`, `Sunset`, dan `Link: </api/v1/...>; rel="successor-version"`, serta eksekusi otomatis Postman Collection via `newman` pada `.github/workflows/ci.yml`.
 
 ---
@@ -281,6 +282,34 @@ Autentikasi menggunakan **Laravel Sanctum Bearer Token** yang terhubung pada tab
 | `/api/v1/purchase-orders/{purchaseOrder}/receive` ✅ | `POST` | Ya | Tidak (`403`) | Ya | `po:receive` — Pencatatan penerimaan barang fisik via *barcode scanner* (`receipt_token` idempotent) khusus `admin` & `staff`. |
 
 > `*` **Pertahanan Berlapis (*Defense in Depth*):** Penegakan izin di atas wajib lolos di level *Sanctum Token Abilities* dan level *Policy / Gate* model bisnis sehingga token dari satu peran tidak pernah bisa menembus pembatasan domain seperti *Segregation of Duties*. Sesuai [`PurchaseOrderPolicy::create()`](../app/Policies/PurchaseOrderPolicy.php), `admin`, `manager`, dan `staff` diizinkan membuat draft PO, namun siapapun pembuat PO tetap dilarang menyetujui atau menolak PO buatannya sendiri.
+
+---
+
+## 8b. Arsitektur Async Outbound Webhook & Pusat Integrasi Admin (`/admin/integrations`)
+
+Pengiriman webhook transisi Purchase Order diarsiteki secara asinkron agar kegagalan atau latensi server penerima eksternal tidak pernah memperlambat transaksi web maupun endpoint REST API v1:
+
+```text
+Transisi Status PO (DB::transaction commit)
+  └─► DB::afterCommit() -> PurchaseOrderWebhookService::enqueueTransitionWebhooks()
+        ├─► Cocokkan WebhookEndpoint aktif (events[] / "*") + fallback .env WEBHOOK_PO_URL
+        ├─► Buat record WebhookDelivery (status: pending, delivery_uuid, payload JSON)
+        └─► Dispatch SendPurchaseOrderWebhook(deliveryId) -> Queue WEBHOOK_PO_QUEUE (default)
+              ├─► HTTP 2xx -> status: succeeded, catat http_status, duration_ms, delivered_at
+              └─► Gagal / Non-2xx:
+                    ├─► attempts < max_attempts -> status: retrying, release(backoff: 10s / 60s / 300s)
+                    └─► attempts >= max_attempts -> status: failed (tersedia Retry manual di UI)
+```
+
+1. **Keamanan Serialisasi Queue:** [`SendPurchaseOrderWebhook`](../app/Jobs/SendPurchaseOrderWebhook.php) hanya menyimpan `deliveryId` (integer); `secret` endpoint disimpan terenkripsi (`'encrypted'` cast pada `WebhookEndpoint`) dan baru dibaca saat job dieksekusi sehingga tidak pernah bocor ke payload tabel `jobs`.
+2. **Header Kanonik Outbound Webhook:**
+   - `User-Agent: LogistikKu-Webhook/1.0`
+   - `X-API-Version: v1.0`
+   - `X-LogistikKu-Event: purchase_order.<status>` *(atau `webhook.test` untuk uji ping)*
+   - `X-LogistikKu-Delivery: <delivery_uuid>`
+   - `X-LogistikKu-Timestamp: <unix_timestamp>`
+   - `X-LogistikKu-Signature: sha256=<hmac_sha256("{timestamp}.{payloadJson}", secret)>`
+3. **Pusat Integrasi & API (`/admin/integrations`):** Dikelola oleh [`AdminIntegrationController`](../app/Http/Controllers/AdminIntegrationController.php) khusus role `admin` (11 rute di `routes/web.php`) untuk CRUD `webhook_endpoints`, toggle aktif/nonaktif, uji ping sinkron (`testWebhook` & `testEnvWebhook`), inspeksi serta *manual retry* `webhook_deliveries`, dan penerbitan/pencabutan/pembersihan (`prune`) Sanctum API Token (`StoreApiTokenRequest`).
 
 ---
 

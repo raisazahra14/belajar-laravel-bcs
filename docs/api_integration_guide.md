@@ -17,7 +17,8 @@
 | **Endpoint Status Layanan** | `GET /api/v1/status` | Pemeriksaan kesehatan layanan & penemuan tautan dokumentasi (*HATEOAS*). |
 | **Postman Collection v2.1** | [`docs/postman/LogistikKu_API_v1.postman_collection.json`](./postman/LogistikKu_API_v1.postman_collection.json) | 16 skenario pengujian otomatis lengkap dengan skrip `pm.test(...)`. |
 | **Postman Environment Lokal** | [`docs/postman/LogistikKu_Local.postman_environment.json`](./postman/LogistikKu_Local.postman_environment.json) | Variabel environment siap pakai untuk pengujian lokal (`base_url`, `bearer_token`, dll.). |
-| **Dokumen Arsitektur Teknis** | [`docs/arsitektur_rest_api.md`](./arsitektur_rest_api.md) | Penjelasan keputusan desain REST, RMM Level 2–3, dan *Defense in Depth*. |
+| **Pusat Integrasi & API Admin** | [`/admin/integrations`](/admin/integrations) *(khusus Admin)* | Manajemen UI endpoint Outbound Webhook (`webhook_endpoints`), log delivery + retry (`webhook_deliveries`), dan Sanctum API Token. |
+| **Dokumen Arsitektur Teknis** | [`docs/arsitektur_rest_api.md`](./arsitektur_rest_api.md) | Penjelasan keputusan desain REST, RMM Level 2–3, Async Webhook, dan *Defense in Depth*. |
 
 ### 1.1 Header Standar Request & Response
 
@@ -628,3 +629,61 @@ async function runAxiosIntegrationExample() {
 
 runAxiosIntegrationExample();
 ```
+
+---
+
+## 6. Mengelola API Token & Outbound Webhook (Pusat Integrasi Admin & HMAC-SHA256)
+
+### 6.1 Manajemen Sanctum Token via UI (`/admin/integrations`)
+Selain memperoleh token melalui `POST /api/v1/auth/login`, **Admin** dapat menerbitkan dan mengelola token integrasi langsung melalui halaman **Integrasi & API (`/admin/integrations?tab=tokens`)**:
+- **Terbitkan Token (`StoreApiTokenRequest`)**: Pilih pengguna pemilik (`user_id`), label perangkat/integrasi (`token_name`), subset *abilities* yang diizinkan oleh role pengguna target (`User::ROLE_API_ABILITIES`), serta masa berlaku opsional (`expires_in_days` 1–365 hari; bila dikosongkan mengikuti `SANCTUM_TOKEN_EXPIRATION`). Plain-text token ditampilkan satu kali setelah dibuat.
+- **Cabut & Bersihkan Token**: Mendukung pencabutan token individual (`DELETE /admin/integrations/tokens/{token}`) dan pembersihan massal token kedaluwarsa (`POST /admin/integrations/tokens/prune`).
+
+### 6.2 Konfigurasi Outbound Webhook Purchase Order
+LogistikKu mendukung target webhook dinamis di database (`webhook_endpoints` melalui `/admin/integrations?tab=webhooks`) serta target bawaan `.env`:
+
+| Variabel `.env` | Default | Fungsi |
+|---|---:|---|
+| `WEBHOOK_PO_URL` | *(kosong)* | URL endpoint fallback bila tidak didaftarkan di `webhook_endpoints`. |
+| `WEBHOOK_PO_SECRET` | *(kosong)* | Rahasia penandatanganan HMAC-SHA256 untuk target `.env`. |
+| `WEBHOOK_PO_TIMEOUT` | `5` | Timeout request HTTP (detik). |
+| `WEBHOOK_PO_QUEUE` | `default` | Nama antrean Laravel untuk job `SendPurchaseOrderWebhook`. |
+| `WEBHOOK_PO_MAX_ATTEMPTS` | `4` | Maksimal percobaan pengiriman termasuk *exponential backoff* (`10s`, `60s`, `300s`). |
+| `WEBHOOK_PO_EVENTS` | `approved,completed` | Daftar status PO pemicu webhook (atau `*` untuk seluruh transisi). |
+
+- **Event yang Dikirimkan:** `purchase_order.<to_status>` (misalnya `purchase_order.approved`, `purchase_order.completed`) dan `webhook.test` saat Admin menekan tombol uji ping di Pusat Integrasi.
+- **Log & Retry Manual:** Setiap pengiriman dicatat di `webhook_deliveries` (`pending`, `retrying`, `succeeded`, `failed`). Pengiriman yang gagal dapat dijadwalkan ulang lewat tombol *Retry* di UI (`POST /admin/integrations/deliveries/{webhookDelivery}/retry`).
+
+### 6.3 Verifikasi Tanda Tangan HMAC-SHA256 pada Penerima Webhook
+Setiap request webhook menyertakan header `X-LogistikKu-Event`, `X-LogistikKu-Delivery`, `X-LogistikKu-Timestamp`, dan `X-LogistikKu-Signature` (`sha256=<hex>`). Tanda tangan dihitung atas string **`{X-LogistikKu-Timestamp}.{rawJsonBody}`** menggunakan algoritma HMAC-SHA256 dan wajib diverifikasi dengan perbandingan waktu-konstan (*constant-time comparison*).
+
+**Contoh Verifikasi (PHP):**
+```php
+$rawBody = file_get_contents('php://input');
+$timestamp = $_SERVER['HTTP_X_LOGISTIKKU_TIMESTAMP'] ?? '';
+$signature = $_SERVER['HTTP_X_LOGISTIKKU_SIGNATURE'] ?? '';
+
+$expected = 'sha256=' . hash_hmac('sha256', "{$timestamp}.{$rawBody}", $webhookSecret);
+if ($signature === '' || ! hash_equals($expected, $signature)) {
+    http_response_code(401);
+    exit('Invalid signature');
+}
+```
+
+**Contoh Verifikasi (Node.js / Express):**
+```javascript
+import crypto from 'node:crypto';
+
+function verifyLogistikKuWebhook(rawBody, timestampHeader, signatureHeader, secret) {
+    if (!timestampHeader || !signatureHeader || !secret) return false;
+    const expected = 'sha256=' + crypto
+        .createHmac('sha256', secret)
+        .update(`${timestampHeader}.${rawBody}`, 'utf8')
+        .digest('hex');
+
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(signatureHeader, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+```
+

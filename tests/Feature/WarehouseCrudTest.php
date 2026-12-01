@@ -9,6 +9,7 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseStock;
+use App\Services\StockAdjustmentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -147,6 +148,140 @@ class WarehouseCrudTest extends TestCase
             ->assertSessionHas('success');
 
         $this->assertSoftDeleted('warehouses', ['id' => $warehouse->id]);
+    }
+
+    public function test_warehouse_list_filters_and_sorts_by_hierarchy_type(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $branch = $this->warehouse([
+            'kode_gudang' => 'GDG-AAA-CAB',
+            'nama_gudang' => 'Gudang Cabang Pertama',
+            'tipe_gudang' => Warehouse::TYPE_OPERATIONAL_BRANCH,
+        ]);
+        $hub = $this->warehouse([
+            'kode_gudang' => 'GDG-BBB-HUB',
+            'nama_gudang' => 'Hub Regional Kedua',
+            'tipe_gudang' => Warehouse::TYPE_REGIONAL_HUB,
+        ]);
+        $central = $this->warehouse([
+            'kode_gudang' => 'GDG-ZZZ-CTR',
+            'nama_gudang' => 'Gudang Pusat Ketiga',
+            'tipe_gudang' => Warehouse::TYPE_CENTRAL,
+        ]);
+
+        $this->actingAs($admin)->get(route('warehouses.index'))
+            ->assertOk()
+            ->assertSeeInOrder([
+                $central->kode_gudang,
+                $hub->kode_gudang,
+                $branch->kode_gudang,
+            ]);
+
+        $this->actingAs($admin)->get(route('warehouses.index', ['tipe_gudang' => Warehouse::TYPE_REGIONAL_HUB]))
+            ->assertOk()
+            ->assertSee($hub->kode_gudang)
+            ->assertDontSee($central->kode_gudang)
+            ->assertDontSee($branch->kode_gudang);
+
+        $this->actingAs($admin)->put(route('warehouses.update', $branch), [
+            'kode_gudang' => $branch->kode_gudang,
+            'nama_gudang' => 'Central Hub Promoted',
+            'tipe_gudang' => Warehouse::TYPE_CENTRAL,
+            'alamat' => 'Jakarta',
+            'keterangan' => 'Naik level ke central',
+            'is_active' => '1',
+        ])->assertRedirect(route('warehouses.show', $branch));
+
+        $this->assertDatabaseHas('warehouses', [
+            'id' => $branch->id,
+            'tipe_gudang' => Warehouse::TYPE_CENTRAL,
+        ]);
+    }
+
+    public function test_warehouse_index_and_show_exclude_soft_deleted_barang_from_totals_and_listing(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $warehouse = $this->warehouse([
+            'kode_gudang' => 'GDG-AKTIF',
+            'nama_gudang' => 'Gudang Verifikasi Stok Aktif',
+            'tipe_gudang' => Warehouse::TYPE_CENTRAL,
+        ]);
+        $activeBarang = $this->barang();
+        $deletedBarang = Barang::create([
+            'kode_barang' => 'BRG-TRASH-WH',
+            'nama_barang' => 'Barang Terhapus Gudang',
+            'kategori' => 'ATK',
+            'stok' => 45,
+            'satuan' => 'Unit',
+            'lokasi' => 'Rak Z',
+        ]);
+
+        WarehouseStock::create([
+            'warehouse_id' => $warehouse->id,
+            'barang_id' => $activeBarang->id,
+            'stok' => 12,
+            'stok_minimum' => 3,
+            'zone' => 'Zona A - ATK',
+            'rack_location' => 'Rak UTM-A01',
+            'bin_code' => 'BIN-A01-01',
+        ]);
+        WarehouseStock::create([
+            'warehouse_id' => $warehouse->id,
+            'barang_id' => $deletedBarang->id,
+            'stok' => 45,
+            'stok_minimum' => 5,
+        ]);
+        $deletedBarang->delete();
+
+        $this->actingAs($admin)->get(route('warehouses.index'))
+            ->assertOk()
+            ->assertSee($warehouse->kode_gudang)
+            ->assertDontSee('57');
+
+        $this->actingAs($admin)->get(route('warehouses.show', $warehouse))
+            ->assertOk()
+            ->assertSee($activeBarang->kode_barang)
+            ->assertSee('Zona A - ATK / Rak UTM-A01 / BIN-A01-01')
+            ->assertDontSee('Barang tidak tersedia')
+            ->assertDontSee($deletedBarang->kode_barang)
+            ->assertDontSee('57');
+    }
+
+    public function test_warehouse_show_displays_mutation_summary_and_transfer_history(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $source = $this->warehouse([
+            'kode_gudang' => 'GDG-SRC-TRF',
+            'nama_gudang' => 'Gudang Asal Transfer',
+            'tipe_gudang' => Warehouse::TYPE_CENTRAL,
+        ]);
+        $destination = $this->warehouse([
+            'kode_gudang' => 'GDG-DST-TRF',
+            'nama_gudang' => 'Gudang Tujuan Transfer',
+            'tipe_gudang' => Warehouse::TYPE_REGIONAL_HUB,
+        ]);
+        $barang = $this->barang();
+
+        $adjustment = app(StockAdjustmentService::class);
+        $adjustment->adjustWithTransaction($barang, 'masuk', 20, 'Stok awal pusat', $source->id, null, $admin->id, [
+            'reference_type' => 'PO',
+            'reference_number' => 'IN-TEST-001',
+        ]);
+        $adjustment->transferWithTransactions($barang, $source->id, $destination->id, 7, 'Transfer rutin ke hub', $admin->id, [
+            'reference_number' => 'TRF-TEST-001',
+        ]);
+
+        $this->actingAs($admin)->get(route('warehouses.show', $source))
+            ->assertOk()
+            ->assertSee('Aktivitas Mutasi')
+            ->assertSee('Riwayat Mutasi & Transaksi Terakhir')
+            ->assertSee('TRF-TEST-001')
+            ->assertSee('Transfer rutin ke hub');
+
+        $this->actingAs($admin)->get(route('warehouses.show', $destination))
+            ->assertOk()
+            ->assertSee('TRF-TEST-001')
+            ->assertSee('Transfer');
     }
 
     private function warehouse(array $overrides = []): Warehouse

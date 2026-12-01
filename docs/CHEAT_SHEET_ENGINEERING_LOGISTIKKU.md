@@ -238,3 +238,46 @@ flowchart TD
 - [x] **Centralized Spreadsheet Formula Sanitization**: Gunakan `App\Support\SpreadsheetSanitizer::sanitizeCell()` dan `escapeCsvRow()` di seluruh layanan ekspor CSV/XLSX untuk mencegah *CSV/Excel Formula Injection* (`=`, `+`, `-`, `@`, `\t`, `\r`).
 - [x] **Enums for Strict Typings**: Manfaatkan PHP 8.1+ Enums (`PurchaseOrderStatus::cases()`, `isCancellable()`) untuk menggantikan nilai string acak (*magic string*).
 - [x] **Automated Code Styling**: Jalankan `php vendor/bin/pint` sebelum melakukan commit agar pipeline CI selalu hijau.
+
+---
+
+## 7. Async Outbound Webhook & Secret-Free Queue Payload (`SendPurchaseOrderWebhook`)
+
+### Masalah
+Mengirim HTTP webhook secara sinkron di dalam request transisi PO akan memblokir pengguna bila server eksternal lambat atau timeout. Di sisi lain, menyimpan seluruh model `WebhookEndpoint` ke payload job di tabel `jobs` berisiko membocorkan `secret` HMAC ke antrean database.
+
+### Solusi
+1. Di [`PurchaseOrderWebhookService::dispatchAfterCommit()`](../app/Services/PurchaseOrderWebhookService.php), tunggu transaksi database selesai (`DB::afterCommit`), lalu buat record `WebhookDelivery` (`status: pending`) dan dispatch [`SendPurchaseOrderWebhook`](../app/Jobs/SendPurchaseOrderWebhook.php) dengan **hanya menyimpan `deliveryId`**.
+2. `WebhookEndpoint.secret` disimpan dengan cast `'encrypted'` dan disembunyikan dari serialisasi JSON (`$hidden = ['secret']`).
+3. Saat gagal atau menerima respons non-2xx, job menaikkan status menjadi `retrying` dan memanggil `$this->release($delaySeconds)` memakai jadwal *exponential backoff* (`[10, 60, 300]` detik) hingga `max_attempts`, serta menandatangani payload `{timestamp}.{payloadJson}` dengan `HMAC-SHA256` (`X-LogistikKu-Signature`).
+
+---
+
+## 8. Gotcha MySQL `ONLY_FULL_GROUP_BY` pada `HasManyThrough`
+
+### Masalah
+Menggunakan `selectRaw(...)->groupBy(...)` pada relasi Laravel `HasManyThrough` (contoh: `$warehouse->stokTransactions()`) menyebabkan Laravel otomatis menyuntikkan kolom kunci perantara (`warehouse_stocks.warehouse_id as laravel_through_key`) ke daftar `SELECT` tanpa memasukkannya ke `GROUP BY`. Pada SQLite query tersebut lolos, tetapi di **MySQL 8 dengan `ONLY_FULL_GROUP_BY`** memicu `SQLSTATE[42000]: 1055 isn't in GROUP BY`.
+
+### Solusi di [`WarehouseController::show()`](../app/Http/Controllers/WarehouseController.php)
+Gunakan query eksplisit dengan agregasi kondisional tunggal tanpa `GROUP BY`:
+```php
+$txAggregate = StokTransaction::query()
+    ->join('warehouse_stocks', 'warehouse_stocks.id', '=', 'stok_transactions.warehouse_stock_id')
+    ->where('warehouse_stocks.warehouse_id', $warehouse->id)
+    ->selectRaw(
+        "COUNT(*) as total_cnt,
+        COALESCE(SUM(CASE WHEN stok_transactions.jenis = 'masuk' THEN 1 ELSE 0 END), 0) as masuk_cnt,
+        COALESCE(SUM(CASE WHEN stok_transactions.jenis = 'keluar' THEN 1 ELSE 0 END), 0) as keluar_cnt,
+        COALESCE(SUM(CASE WHEN stok_transactions.mutation_type = ? THEN 1 ELSE 0 END), 0) as transfer_cnt",
+        [StokTransaction::MUTATION_TRANSFER]
+    )
+    ->first();
+```
+*Bonus*: Lebih cepat 1 baris tunggal langsung dari engine SQL dan identik di SQLite maupun MySQL strict mode.
+
+---
+
+## 9. Shared Asset Reference Guard & Deterministik Playwright E2E
+
+1. **Proteksi Penghapusan File Bersama ([`Barang::deletePhotoIfUnreferenced()`](../app/Models/Barang.php))**: Ketika beberapa SKU merujuk file foto katalog yang sama (atau saat file direferensikan oleh data di Tong Sampah), `BarangPersistenceService::update()` dan `BarangTrashController` wajib memeriksa apakah masih ada `Barang::withTrashed()->where('foto_barang', $path)` lain sebelum memanggil `Storage::disk('public')->delete($path)`. Pada `BarangTrashController::bulkAction()`, penghapusan file hanya dijalankan **setelah** `DB::commit()` berhasil.
+2. **Pengujian Browser End-to-End Deterministik (`npm run test:e2e`)**: Skenario Playwright di [`tests/e2e/critical-procurement-flow.spec.mjs`](../tests/e2e/critical-procurement-flow.spec.mjs) dijalankan melalui wrapper [`scripts/e2e/run-e2e.mjs`](../scripts/e2e/run-e2e.mjs) bersama seeder terisolasi [`scripts/e2e/seed-e2e.php`](../scripts/e2e/seed-e2e.php) agar pengujian UI alur kritis pengadaan (login, pembuatan PO, approval Maker-Checker, penerimaan GRN) bersifat deterministik dan bebas kondisi balap.

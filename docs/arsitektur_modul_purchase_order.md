@@ -474,6 +474,18 @@ Modul analitik ekosistem pengadaan untuk memantau keandalan rekanan supplier sec
 
 Catatan kronologis evolusi dan peningkatan teknis Modul Pengadaan (*Purchase Order & Goods Receipt*):
 
+### [v1.9.0] — 2026-12-01: Async Outbound Webhook Queue, Blind Receiving RBAC, Perbaikan KPI & Hierarki Gudang WMS
+- **Async Outbound Webhook & Pusat Integrasi Admin (`/admin/integrations`)**:
+  - Transisi status PO kini menjadwalkan `WebhookDelivery` setelah `DB::afterCommit()` dan mengeksekusi pengiriman HTTP `POST` bertanda tangan HMAC-SHA256 secara asinkron lewat job [`SendPurchaseOrderWebhook`](../app/Jobs/SendPurchaseOrderWebhook.php) dengan *exponential backoff* (`[10, 60, 300]` detik).
+  - Penambahan halaman khusus Admin `/admin/integrations` ([`AdminIntegrationController`](../app/Http/Controllers/AdminIntegrationController.php)) untuk mengelola `webhook_endpoints`, uji ping (`webhook.test`), memantau & me-retry log `webhook_deliveries`, serta mengelola token Sanctum API.
+- **Penyelarasan RBAC & *Blind Receiving* Finansial Staff**:
+  - Penegakan Gate `view-financials`, `view-business-analytics`, dan `view-all-verifications`: **Staff** beroperasi dalam mode *blind receiving* (kolom `harga_beli`, `harga_satuan`, `total_biaya`, `unit_cost`, serta kartu belanja bulanan disembunyikan), sedangkan **Manager** kini memiliki akses Analitik Pengadaan/Inventaris (`/analytics`) dan akses baca seluruh verifikasi dokumen OCR.
+- **Perbaikan Akurasi KPI & Query Analitik MySQL Strict Mode**:
+  - Perbaikan rentang tanggal KPI `monthly_spend` pada `PurchaseOrderService::getProcurementKpis()` menjadi `tanggal_pesan >= $startOfMonth AND tanggal_pesan < $nextMonthStart` agar transaksi di hari terakhir bulan tetap akurat tanpa celah waktu.
+  - Perbaikan subquery `GROUP BY` pada `ProcurementAnalyticsService` agar kompatibel penuh di MySQL `ONLY_FULL_GROUP_BY`.
+- **Hierarki Gudang WMS 3-Tier & Playwright E2E**:
+  - Penambahan `warehouses.tipe_gudang` (`central_warehouse`, `regional_hub`, `operational_branch`), penataan 10 gudang tujuan PO beserta lokasi `zone`/`rack_location`/`bin_code` pada `warehouse_stocks`, serta penambahan skenario E2E browser Playwright (`tests/e2e/critical-procurement-flow.spec.mjs`, `npm run test:e2e`) untuk alur kritis pengadaan.
+
 ### [v1.8.0] — 2026-11-23: Paritas Penuh RESTful API v1, Idempotensi & Jejak Audit Reversal GRN, serta Agregasi SQL Analitik
 - **Paritas Penuh Siklus Hidup PO pada `/api/v1/purchase-orders`**:
   - Penyatuan orkestrasi transisi & penerimaan melalui `PurchaseOrderService` dan `DatabaseConcurrency::runWithDeadlockRetry()`.
