@@ -150,7 +150,9 @@ class PurchaseOrderApiTest extends TestCase
             ->postJson('/api/purchase-orders', $payload);
 
         $response->assertCreated()
-            ->assertJsonPath('data.total_biaya', 2600000)
+            ->assertJsonPath('data.total_biaya', null)
+            ->assertJsonPath('data.items.0.harga_satuan', null)
+            ->assertJsonPath('data.items.0.subtotal', null)
             ->assertJsonPath('data.status.value', 'draft')
             ->assertJsonPath('data.supplier.nama_supplier', $this->supplier->nama_supplier)
             ->assertJsonCount(2, 'data.items');
@@ -161,6 +163,13 @@ class PurchaseOrderApiTest extends TestCase
             'total_biaya' => 2600000,
             'created_by' => $this->staff->id,
         ]);
+
+        $this->app['auth']->forgetGuards();
+        $this->app['auth']->shouldUse('web');
+        $this->actingAs($this->manager, 'web')
+            ->getJson("/api/purchase-orders/{$response->json('data.id')}")
+            ->assertOk()
+            ->assertJsonPath('data.total_biaya', 2600000);
     }
 
     public function test_api_show_returns_full_resource_with_items(): void
@@ -332,7 +341,8 @@ class PurchaseOrderApiTest extends TestCase
             ->assertForbidden();
 
         // Pembuat menarik pengajuan ke Draft
-        $this->actingAs($this->staff)
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($this->staff, 'web')
             ->postJson("/api/purchase-orders/{$po->id}/withdraw", ['reason' => 'Revisi item via API'])
             ->assertOk()
             ->assertJsonPath('data.status.value', 'draft');
@@ -344,5 +354,43 @@ class PurchaseOrderApiTest extends TestCase
             ->postJson("/api/purchase-orders/{$po->id}/revise")
             ->assertOk()
             ->assertJsonPath('data.status.value', 'draft');
+    }
+
+    public function test_api_transition_errors_return_proper_http_status_codes(): void
+    {
+        $po = PurchaseOrder::create([
+            'nomor_po' => 'PO-20261027-API8',
+            'supplier_id' => $this->supplier->id,
+            'warehouse_id' => $this->warehouse->id,
+            'status' => PurchaseOrderStatus::PENDING_APPROVAL,
+            'tanggal_pesan' => '2026-10-27',
+            'total_biaya' => 700000,
+            'created_by' => $this->manager->id,
+        ]);
+
+        $po->items()->create([
+            'barang_id' => $this->barang1->id,
+            'jumlah_pesan' => 2,
+            'harga_satuan' => 350000,
+            'subtotal' => 700000,
+        ]);
+
+        // Staff tidak berwenang menyetujui PO -> 403 Forbidden (bukan 500)
+        $this->actingAs($this->staff, 'web')
+            ->postJson("/api/purchase-orders/{$po->id}/approve")
+            ->assertForbidden()
+            ->assertJsonPath('error_code', 'unauthorized_role');
+
+        // Manager tidak boleh menyetujui/menolak PO buatannya sendiri (SoD) -> 422 (bukan 500)
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($this->manager, 'web')
+            ->postJson("/api/purchase-orders/{$po->id}/approve")
+            ->assertUnprocessable()
+            ->assertJsonPath('error_code', 'guard_failed');
+
+        $this->actingAs($this->manager, 'web')
+            ->postJson("/api/purchase-orders/{$po->id}/reject", ['reason' => 'Coba tolak sendiri'])
+            ->assertUnprocessable()
+            ->assertJsonPath('error_code', 'guard_failed');
     }
 }

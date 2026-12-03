@@ -54,6 +54,8 @@ storage/recovery/
 /storage/edge-browser-result.json
 *-audit-profile/
 *-audit-profile-*/
+/test-results/
+/playwright-report/
 
 # Temporary runtime and shell history
 /storage/tmp/

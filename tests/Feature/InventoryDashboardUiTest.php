@@ -137,6 +137,56 @@ class InventoryDashboardUiTest extends TestCase
             ->assertSee('Lihat data aktivitas dalam bentuk tabel');
     }
 
+    public function test_activity_endpoint_and_dashboard_view_include_per_item_breakdown_and_exclude_non_operational_mutations(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $barangA = $this->barang(['kode_barang' => 'BRG-ACT-01', 'nama_barang' => 'Kertas HVS A4']);
+        $barangB = $this->barang(['kode_barang' => 'BRG-ACT-02', 'nama_barang' => 'Kardus Packing']);
+        $deletedBarang = $this->barang(['kode_barang' => 'BRG-ACT-99', 'nama_barang' => 'Barang Arsip Lama']);
+
+        $this->transaction($barangA, 'masuk', 15, '2026-09-03 02:00:00');
+        $this->transaction($barangB, 'keluar', 6, '2026-09-03 03:00:00');
+        $this->transaction($deletedBarang, 'keluar', 4, '2026-09-01 02:00:00');
+        $deletedBarang->delete();
+
+        $transfer = new StokTransaction([
+            'barang_id' => $barangA->id,
+            'jenis' => 'keluar',
+            'mutation_type' => StokTransaction::MUTATION_TRANSFER,
+            'jumlah' => 50,
+        ]);
+        $transfer->timestamps = false;
+        $transfer->created_at = Carbon::parse('2026-09-02 02:00:00', 'UTC');
+        $transfer->updated_at = Carbon::parse('2026-09-02 02:00:00', 'UTC');
+        $transfer->save();
+
+        $json = $this->actingAs($admin)->getJson(route('barang.dashboard.activity', ['period' => 7]));
+        $json->assertOk()
+            ->assertJsonPath('totals.masuk', 15)
+            ->assertJsonPath('totals.keluar', 10)
+            ->assertJsonPath('total_item_rows', 3)
+            ->assertJsonCount(3, 'item_rows')
+            ->assertJsonPath('item_rows.0.date', '2026-09-03')
+            ->assertJsonPath('item_rows.0.kode_barang', 'BRG-ACT-01')
+            ->assertJsonPath('item_rows.0.nama_barang', 'Kertas HVS A4')
+            ->assertJsonPath('item_rows.0.url', route('barang.show', $barangA->id, false))
+            ->assertJsonPath('item_rows.0.masuk', 15)
+            ->assertJsonPath('item_rows.1.date', '2026-09-03')
+            ->assertJsonPath('item_rows.1.nama_barang', 'Kardus Packing')
+            ->assertJsonPath('item_rows.1.keluar', 6)
+            ->assertJsonPath('item_rows.2.date', '2026-09-01')
+            ->assertJsonPath('item_rows.2.nama_barang', 'Barang Arsip Lama')
+            ->assertJsonPath('item_rows.2.url', null)
+            ->assertJsonPath('item_rows.2.keluar', 4);
+
+        $page = $this->actingAs($admin)->get(route('barang.index'));
+        $page->assertOk()
+            ->assertSee('<th>Nama Barang</th>', false)
+            ->assertSee('Kertas HVS A4')
+            ->assertSee('Kardus Packing')
+            ->assertSee('Barang Arsip Lama');
+    }
+
     public function test_attention_only_uses_active_statuses_and_is_ordered_by_priority(): void
     {
         $admin = User::factory()->create(['role' => 'admin']);
@@ -177,6 +227,26 @@ class InventoryDashboardUiTest extends TestCase
         $this->prediction($barang, $admin, StockPrediction::STATUS_SAFE, '2026-09-02 00:00:00');
 
         $this->assertNotContains('prediction-Mendesak', app(InventoryDashboardService::class)->attention($admin)->pluck('id')->all());
+    }
+
+    public function test_attention_surfaces_all_document_verifications_for_manager_while_scoping_staff_to_own(): void
+    {
+        $manager = User::factory()->create(['role' => 'manager']);
+        $staffOwner = User::factory()->create(['role' => 'staff']);
+        $otherStaff = User::factory()->create(['role' => 'staff']);
+
+        $this->document($staffOwner, DocumentVerification::PROCESS_WAITING);
+        $this->document($otherStaff, DocumentVerification::PROCESS_FAILED);
+
+        $dashboard = app(InventoryDashboardService::class);
+
+        $managerIds = $dashboard->attention($manager)->pluck('id')->all();
+        $this->assertContains('document-'.DocumentVerification::PROCESS_WAITING, $managerIds);
+        $this->assertContains('document-'.DocumentVerification::PROCESS_FAILED, $managerIds);
+
+        $staffOwnerIds = $dashboard->attention($staffOwner)->pluck('id')->all();
+        $this->assertContains('document-'.DocumentVerification::PROCESS_WAITING, $staffOwnerIds);
+        $this->assertNotContains('document-'.DocumentVerification::PROCESS_FAILED, $staffOwnerIds);
     }
 
     private function barang(array $attributes = []): Barang

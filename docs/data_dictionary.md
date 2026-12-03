@@ -1,6 +1,6 @@
 # Data Dictionary Database LogistikKu
 
-Dokumen ini mencatat kontrak skema yang dibentuk oleh seluruh source migration, termasuk Supplier, Multi-Gudang, pelaku transaksi, harga beli, transfer, reversal, biaya, dan referensi dokumen. Audit 5 Oktober 2026 membandingkan migration, model Eloquent, serta [`docs/database/erd.md`](database/erd.md), lalu menjalankan seluruh migration pada SQLite kosong. Kondisi fisik dan data database deployment harus diverifikasi terpisah.
+Dokumen ini mencatat kontrak skema yang dibentuk oleh seluruh **44 source migration**, termasuk Supplier, Multi-Gudang berhierarki WMS 3-Tier (`warehouses.tipe_gudang`, lokasi rak `zone`, `rack_location`, `bin_code`), pelaku transaksi, harga beli, transfer, reversal, biaya, referensi dokumen, modul pengadaan (Purchase Order & Goods Receipt dengan `receipt_token` dan jejak audit reversal), manajemen outbound webhook (`webhook_endpoints` & `webhook_deliveries`), serta tabel `personal_access_tokens` Laravel Sanctum. Audit **1 Desember 2026** membandingkan seluruh migration, model Eloquent, serta [`docs/database/erd.md`](database/erd.md), menjalankan seluruh 44 migration pada SQLite kosong, dan memverifikasi skema terkait pada database MySQL lokal `db_logistik`. Kondisi fisik dan data database deployment produksi tetap harus diverifikasi terpisah.
 
 Source migration adalah sumber utama untuk tipe logis, nullable, default, PK, FK, indeks, dan referential action. Skema SQLite bersih digunakan untuk memverifikasi bahwa urutan migration benar-benar dapat dijalankan dan menghasilkan constraint yang dinyatakan. Perbedaan model atau keterbatasan verifikasi deployment dicatat secara eksplisit.
 
@@ -29,6 +29,8 @@ Source migration adalah sumber utama untuk tipe logis, nullable, default, PK, FK
   - [`purchase_order_status_histories`](#purchase_order_status_histories)
   - [`goods_receipts`](#goods_receipts)
   - [`goods_receipt_items`](#goods_receipt_items)
+  - [`webhook_endpoints`](#webhook_endpoints)
+  - [`webhook_deliveries`](#webhook_deliveries)
 - [Tabel framework dan internal](#tabel-framework-dan-internal)
 - [Ringkasan constraint dan referential action](#ringkasan-constraint-dan-referential-action)
 - [Ketidaksesuaian hasil audit](#ketidaksesuaian-hasil-audit)
@@ -36,7 +38,7 @@ Source migration adalah sumber utama untuk tipe logis, nullable, default, PK, FK
 
 ## Cakupan dan legenda
 
-Hasil migration bersih memiliki **28 tabel dan 268 kolom**: **20 tabel bisnis/aplikasi dengan 226 kolom** serta **8 tabel framework/internal dengan 42 kolom**. Terdapat 38 FK aktual. Engine, collation, perilaku `CHECK`, dan representasi fisik JSON/timestamp pada MySQL/MariaDB perlu diperiksa di lingkungan target.
+Hasil **44 migration** bersih memiliki **31 tabel dan 324 kolom**: **22 tabel bisnis/aplikasi dengan 272 kolom** serta **9 tabel framework/internal dengan 52 kolom** (termasuk `personal_access_tokens`). Terdapat **43 FK aktual** (15 `CASCADE`, 17 `SET NULL`, 11 `RESTRICT`). Engine, collation, perilaku `CHECK`, dan representasi fisik JSON/timestamp pada lingkungan produksi perlu diperiksa di target masing-masing.
 
 | Istilah | Arti |
 |---|---|
@@ -69,6 +71,7 @@ Tipe di bawah memakai bentuk MySQL/MariaDB yang diharapkan dari Laravel Schema B
 - `purchase_orders` menyimpan komitmen pesanan pengadaan barang ke supplier untuk gudang tujuan dengan status siklus hidup 7 tahap. Rincian item pesanan disimpan di `purchase_order_items`.
 - `purchase_order_status_histories` mencatat kronologis audit trail perpindahan status PO, user penanggung jawab, stempel waktu, alasan penolakan/pembatalan, serta metadata.
 - Dokumen penerimaan barang fisik di gudang dicatat secara mandiri melalui Berita Acara Penerimaan Barang (`goods_receipts` dan `goods_receipt_items`), yang mengupdate `purchase_order_items.jumlah_diterima`, menambah saldo fisik `warehouse_stocks`, dan membukukan mutasi masuk pada `stok_transactions`.
+- Integrasi webhook keluar dikelola lewat `webhook_endpoints` (dibuat opsional oleh `users`, `SET NULL` saat user dihapus) dan setiap percobaan pengirimannya dicatat pada `webhook_deliveries` (terhubung nullable ke `webhook_endpoints` dan `purchase_orders` dengan `ON DELETE SET NULL`).
 
 ## Tabel bisnis dan aplikasi
 
@@ -116,23 +119,24 @@ Aturan penting: soft delete tidak mengubah FK anak. Force delete mengubah `baran
 
 ### `warehouses`
 
-Fungsi: master gudang aktif/nonaktif untuk penempatan saldo per barang.
+Fungsi: master gudang aktif/nonaktif beserta hierarki operasional WMS 3-tier untuk penempatan saldo per barang.
 
-PK: `id` (AI). UK: `warehouses_kode_gudang_unique` (`kode_gudang`). Soft delete: ya, `deleted_at`.
+PK: `id` (AI). UK: `warehouses_kode_gudang_unique` (`kode_gudang`). IDX: `warehouses_tipe_gudang_index` (`tipe_gudang`). Soft delete: ya, `deleted_at`.
 
 | Kolom | Tipe | Null | Default | Kunci/referensi | Keterangan |
 |---|---|---:|---|---|---|
 | `id` | `bigint(20) unsigned` | Tidak | — | PK, AI | Identitas gudang. |
 | `kode_gudang` | `varchar(255)` | Tidak | — | UK | Kode gudang unik. |
 | `nama_gudang` | `varchar(255)` | Tidak | — | — | Nama gudang. |
+| `tipe_gudang` | `varchar(50)` | Ya | `NULL` | IDX | Klasifikasi hierarki WMS (`central_warehouse`, `regional_hub`, `operational_branch`). Default model: `operational_branch`. |
 | `alamat` | `text` | Ya | `NULL` | — | Alamat gudang. |
-| `keterangan` | `text` | Ya | `NULL` | — | Catatan gudang. |
+| `keterangan` | `text` | Ya | `NULL` | — | Catatan fungsi dan operasional gudang. |
 | `is_active` | `tinyint(1)` | Tidak | `1` | — | Status aktif boolean. |
 | `created_at` | `timestamp` | Ya | `NULL` | — | Waktu dibuat. |
 | `updated_at` | `timestamp` | Ya | `NULL` | — | Waktu diperbarui. |
 | `deleted_at` | `timestamp` | Ya | `NULL` | Soft delete | Waktu penghapusan logis. |
 
-Aturan penting: migration membuat gudang default `GDG-UTAMA` secara idempotent. Force delete gudang ditolak bila masih memiliki `warehouse_stocks` karena `ON DELETE RESTRICT`.
+Aturan penting: migration membuat gudang default `GDG-UTAMA`, `GDG-A`, `GDG-B`, dan `GDG-C` secara idempotent; pada operasional/seeder WMS tersedia 10 gudang aktif (`2` Central Warehouse, `3` Regional Distribution Hub, `5` Gudang Operasional/Cabang). Force delete gudang ditolak bila masih memiliki `warehouse_stocks` karena `ON DELETE RESTRICT`.
 
 ### `warehouse_stocks`
 
@@ -146,7 +150,10 @@ PK: `id` (AI). UK: `warehouse_stocks_barang_id_warehouse_id_unique` (`barang_id`
 | `barang_id` | `bigint(20) unsigned` | Tidak | — | FK → `barang.id`; delete/update `RESTRICT` | Barang pemilik saldo; bagian UK komposit. |
 | `warehouse_id` | `bigint(20) unsigned` | Tidak | — | FK → `warehouses.id`; delete/update `RESTRICT` | Gudang penyimpan; bagian UK komposit. |
 | `stok` | `int(10) unsigned` | Tidak | `0` | — | Saldo aktual di gudang; nonnegatif melalui tipe unsigned. |
-| `stok_minimum` | `int(10) unsigned` | Tidak | `0` | — | Ambang stok minimum gudang; nonnegatif. |
+| `stok_minimum` | `int(10) unsigned` | Tidak | `0` | — | Ambang stok minimum gudang; nonnegatif (digunakan dalam perhitungan dinamis `Barang::effectiveMinimumStock()`). |
+| `zone` | `varchar(50)` | Ya | `NULL` | — | Zona fisik gudang (contoh: `Zona A`, `Cold Storage`). |
+| `rack_location` | `varchar(100)` | Ya | `NULL` | — | Lokasi rak fisik di dalam gudang (contoh: `R-01-A`). |
+| `bin_code` | `varchar(50)` | Ya | `NULL` | — | Kode bin/kompartemen penyimpanan (contoh: `BIN-102`). |
 | `created_at` | `timestamp` | Ya | `NULL` | — | Waktu dibuat. |
 | `updated_at` | `timestamp` | Ya | `NULL` | — | Waktu diperbarui. |
 
@@ -175,7 +182,7 @@ PK: `id` (AI). UK: `barang_kode_barang_unique` (`kode_barang`). IDX: `barang_sup
 | `created_at` | `timestamp` | Ya | `NULL` | — | Waktu dibuat. |
 | `deleted_at` | `timestamp` | Ya | `NULL` | Soft delete | Waktu penghapusan logis. |
 
-Aturan penting: saldo per gudang berada di `warehouse_stocks`; `barang.stok` tetap menjadi agregat/legacy. Soft delete tidak memicu FK. Force delete ditolak bila masih ada transaksi/saldo karena FK `RESTRICT`; controller juga memeriksa dependensi bisnis lain sebelum force delete.
+Aturan penting: saldo per gudang berada di `warehouse_stocks`; `barang.stok` tetap menjadi agregat/legacy. Soft delete tidak memicu FK. Force delete ditolak bila masih ada transaksi/saldo karena FK `RESTRICT`; controller juga memeriksa dependensi bisnis lain sebelum force delete. Penghapusan file fisik `foto_barang` (saat edit foto atau force delete di Tong Sampah) dijaga oleh `Barang::deletePhotoIfUnreferenced()` agar file yang masih dipakai oleh SKU lain tidak ikut terhapus.
 
 ### `stok_transactions`
 
@@ -467,7 +474,7 @@ PK: `id` (AI). IDX: `to_status`, `purchase_order_id`, `user_id`, dan komposit (`
 
 Fungsi: dokumen Berita Acara Penerimaan Barang fisik (Goods Receipt Note / GRN) di gudang.
 
-PK: `id` (AI). UK: `goods_receipts_nomor_grn_unique` (`nomor_grn`). IDX: `purchase_order_id`, `warehouse_id`, `received_by`, `idx_grn_surat_jalan` (`nomor_surat_jalan`), serta komposit (`purchase_order_id`, `tanggal_terima`) dan `idx_grn_po_surat_jalan` (`purchase_order_id`, `nomor_surat_jalan`). Soft delete: tidak.
+PK: `id` (AI). UK: `goods_receipts_nomor_grn_unique` (`nomor_grn`), `uq_grn_receipt_token` (`receipt_token`). IDX: `purchase_order_id`, `warehouse_id`, `received_by`, `idx_grn_reversed_by` (`reversed_by`), `idx_grn_surat_jalan` (`nomor_surat_jalan`), serta komposit (`purchase_order_id`, `tanggal_terima`) dan `idx_grn_po_surat_jalan` (`purchase_order_id`, `nomor_surat_jalan`). Soft delete: ya, `deleted_at`.
 
 | Kolom | Tipe | Null | Default | Kunci/referensi | Keterangan |
 |---|---|---:|---|---|---|
@@ -477,17 +484,22 @@ PK: `id` (AI). UK: `goods_receipts_nomor_grn_unique` (`nomor_grn`). IDX: `purcha
 | `warehouse_id` | `bigint(20) unsigned` | Tidak | — | FK → `warehouses.id`; delete `RESTRICT`, update `RESTRICT`; IDX | Gudang tempat barang dibongkar/diterima. |
 | `tanggal_terima` | `date` | Tidak | — | IDX komposit | Tanggal fisik barang diterima di gudang. |
 | `nomor_surat_jalan` | `varchar(100)` | Ya | `NULL` | IDX, IDX komposit | Nomor surat jalan dari vendor/ekspedisi. |
+| `receipt_token` | `varchar(64)` | Ya | `NULL` | UK (`uq_grn_receipt_token`) | Token idempotensi penerimaan fisik untuk mencegah pencatatan GRN ganda. |
 | `foto_surat_jalan` | `varchar(255)` | Ya | `NULL` | — | Path berkas foto fisik bukti surat jalan. |
 | `catatan` | `text` | Ya | `NULL` | — | Catatan operasional penerimaan fisik. |
 | `received_by` | `bigint(20) unsigned` | Tidak | — | FK → `users.id`; delete `RESTRICT`, update `RESTRICT`; IDX | Staf gudang/Admin yang menerima barang. |
+| `reversed_at` | `timestamp` | Ya | `NULL` | — | Stempel waktu ketika seluruh item GRN telah dibatalkan (reversal). |
+| `reversed_by` | `bigint(20) unsigned` | Ya | `NULL` | FK → `users.id`; delete `SET NULL`; IDX | Pengguna yang menjalankan reversal transaksi GRN. |
+| `reversal_reason` | `varchar(255)` | Ya | `NULL` | — | Alasan pembatalan/reversal penerimaan barang. |
 | `created_at` | `timestamp` | Ya | `NULL` | — | Waktu dibuat. |
 | `updated_at` | `timestamp` | Ya | `NULL` | — | Waktu diperbarui. |
+| `deleted_at` | `timestamp` | Ya | `NULL` | Soft delete | Waktu penghapusan logis saat GRN sepenuhnya direversal (tetap tersimpan untuk jejak audit). |
 
 ### `goods_receipt_items`
 
 Fungsi: rincian kuantitas barang fisik yang diterima pada setiap dokumen penerimaan (GRN).
 
-PK: `id` (AI). IDX: `goods_receipt_id`, `purchase_order_item_id`, `barang_id`. Soft delete: tidak.
+PK: `id` (AI). IDX: `goods_receipt_id`, `purchase_order_item_id`, `barang_id`, `idx_grn_items_reversed_by` (`reversed_by`). Soft delete: ya, `deleted_at`.
 
 | Kolom | Tipe | Null | Default | Kunci/referensi | Keterangan |
 |---|---|---:|---|---|---|
@@ -497,12 +509,67 @@ PK: `id` (AI). IDX: `goods_receipt_id`, `purchase_order_item_id`, `barang_id`. S
 | `barang_id` | `bigint(20) unsigned` | Tidak | — | FK → `barang.id`; delete `RESTRICT`, update `RESTRICT`; IDX | Barang yang diterima secara fisik. |
 | `jumlah_diterima` | `int(10) unsigned` | Tidak | — | — | Kuantitas fisik yang diterima pada tahap ini. |
 | `catatan_kondisi` | `varchar(255)` | Ya | `NULL` | — | Catatan kondisi fisik barang saat diterima. |
+| `reversed_at` | `timestamp` | Ya | `NULL` | — | Stempel waktu ketika baris penerimaan ini direversal. |
+| `reversed_by` | `bigint(20) unsigned` | Ya | `NULL` | FK → `users.id`; delete `SET NULL`; IDX | Pengguna yang mereversal transaksi stok terkait. |
+| `reversal_reason` | `varchar(255)` | Ya | `NULL` | — | Alasan reversal baris penerimaan fisik. |
 | `created_at` | `timestamp` | Ya | `NULL` | — | Waktu dibuat. |
+| `updated_at` | `timestamp` | Ya | `NULL` | — | Waktu diperbarui. |
+| `deleted_at` | `timestamp` | Ya | `NULL` | Soft delete | Waktu penghapusan logis saat kuantitas diterima mencapai 0 akibat reversal. |
+
+### `webhook_endpoints`
+
+Fungsi: pendaftaran target endpoint HTTP eksternal yang menerima notifikasi outbound webhook Purchase Order bertanda tangan HMAC-SHA256 melalui Pusat Integrasi Admin (`/admin/integrations`).
+
+PK: `id` (AI). IDX: `idx_webhook_endpoints_is_active` (`is_active`), `idx_webhook_endpoints_created_by` (`created_by`). Soft delete: tidak.
+
+| Kolom | Tipe | Null | Default | Kunci/referensi | Keterangan |
+|---|---|---:|---|---|---|
+| `id` | `bigint(20) unsigned` | Tidak | — | PK, AI | Identitas endpoint webhook. |
+| `name` | `varchar(120)` | Tidak | — | — | Nama label integrasi endpoint. |
+| `url` | `varchar(2048)` | Tidak | — | — | URL tujuan pengiriman POST JSON webhook. |
+| `secret` | `text` | Ya | `NULL` | — | Rahasia penandatanganan HMAC-SHA256 (di-cast `encrypted` pada model dan disembunyikan dari JSON). |
+| `events` | `json` | Tidak | — | — | Daftar status/event PO yang dilanggani (`["approved", "completed"]` atau `["*"]`). |
+| `timeout_seconds` | `smallint(5) unsigned` | Tidak | `5` | — | Batas timeout HTTP per percobaan (detik). |
+| `max_attempts` | `tinyint(3) unsigned` | Tidak | `4` | — | Batas maksimal percobaan pengiriman termasuk retry backoff. |
+| `is_active` | `tinyint(1)` | Tidak | `1` | IDX | Status aktif/nonaktif endpoint. |
+| `description` | `varchar(500)` | Ya | `NULL` | — | Deskripsi opsional integrasi klien. |
+| `created_by` | `bigint(20) unsigned` | Ya | `NULL` | FK → `users.id`; delete `SET NULL`, update `RESTRICT`; IDX | Admin pembuat konfigurasi endpoint. |
+| `last_triggered_at` | `timestamp` | Ya | `NULL` | — | Waktu pengiriman terakhir ke endpoint ini. |
+| `last_status_code` | `smallint(5) unsigned` | Ya | `NULL` | — | HTTP status code terakhir yang diterima dari endpoint. |
+| `created_at` | `timestamp` | Ya | `NULL` | — | Waktu dibuat. |
+| `updated_at` | `timestamp` | Ya | `NULL` | — | Waktu diperbarui. |
+
+### `webhook_deliveries`
+
+Fungsi: log antrean, percobaan pengiriman, status respons HTTP, pesan error, jadwal *exponential backoff* (`next_retry_at`), dan payload arsip setiap pengiriman webhook PO maupun uji ping (`webhook.test`).
+
+PK: `id` (AI). UK: `uq_webhook_deliveries_uuid` (`delivery_uuid`). IDX: `idx_webhook_deliveries_event` (`event`), `idx_webhook_deliveries_status` (`status`), `idx_webhook_deliveries_endpoint_id` (`webhook_endpoint_id`), `idx_webhook_deliveries_po_id` (`purchase_order_id`), `idx_webhook_deliveries_status_created` (`status`, `created_at`), `idx_webhook_deliveries_event_created` (`event`, `created_at`). Soft delete: tidak.
+
+| Kolom | Tipe | Null | Default | Kunci/referensi | Keterangan |
+|---|---|---:|---|---|---|
+| `id` | `bigint(20) unsigned` | Tidak | — | PK, AI | Identitas log pengiriman webhook. |
+| `delivery_uuid` | `char(36)` | Tidak | — | UK (`uq_webhook_deliveries_uuid`) | UUID unik pengiriman (`X-LogistikKu-Delivery`). |
+| `webhook_endpoint_id` | `bigint(20) unsigned` | Ya | `NULL` | FK → `webhook_endpoints.id`; delete `SET NULL`, update `RESTRICT`; IDX | Endpoint target terdaftar (`NULL` untuk target `.env` atau endpoint terhapus). |
+| `purchase_order_id` | `bigint(20) unsigned` | Ya | `NULL` | FK → `purchase_orders.id`; delete `SET NULL`, update `RESTRICT`; IDX | Purchase Order pemicu event (`NULL` untuk `webhook.test`). |
+| `event` | `varchar(100)` | Tidak | — | IDX, IDX komposit | Nama event (`purchase_order.approved`, `purchase_order.completed`, `webhook.test`). |
+| `target_url` | `varchar(2048)` | Tidak | — | — | Snapshot URL tujuan saat delivery dibuat. |
+| `status` | `varchar(20)` | Tidak | `'pending'` | IDX, IDX komposit | Status pengiriman (`pending`, `retrying`, `succeeded`, `failed`). |
+| `attempts` | `tinyint(3) unsigned` | Tidak | `0` | — | Jumlah percobaan pengiriman yang sudah dijalankan. |
+| `max_attempts` | `tinyint(3) unsigned` | Tidak | `4` | — | Batas maksimal percobaan untuk delivery ini. |
+| `http_status` | `smallint(5) unsigned` | Ya | `NULL` | — | Kode status HTTP respons endpoint target. |
+| `duration_ms` | `int(10) unsigned` | Ya | `NULL` | — | Durasi permintaan HTTP dalam milidetik. |
+| `payload` | `json` | Tidak | — | — | Payload JSON kanonik yang dikirimkan. |
+| `response_body` | `text` | Ya | `NULL` | — | Cuplikan respons body yang dipotong aman. |
+| `error_message` | `text` | Ya | `NULL` | — | Pesan kegagalan HTTP atau koneksi jaringan. |
+| `last_attempted_at` | `timestamp` | Ya | `NULL` | — | Stempel waktu percobaan terakhir. |
+| `next_retry_at` | `timestamp` | Ya | `NULL` | — | Jadwal percobaan ulang berikutnya (`BACKOFF_SECONDS = [10, 60, 300]`). |
+| `delivered_at` | `timestamp` | Ya | `NULL` | — | Waktu pengiriman dinyatakan berhasil (`2xx`). |
+| `created_at` | `timestamp` | Ya | `NULL` | IDX komposit | Waktu dibuat. |
 | `updated_at` | `timestamp` | Ya | `NULL` | — | Waktu diperbarui. |
 
 ## Tabel framework dan internal
 
-Tabel berikut mendukung cache, queue, migration, reset password, dan session Laravel. Tidak ada soft delete atau FK database pada delapan tabel ini. `sessions.user_id` dan `password_reset_tokens.email` adalah referensi logis saja.
+Tabel berikut mendukung cache, queue, migration, reset password, session, dan token API Sanctum Laravel. Tidak ada soft delete atau FK database pada sembilan tabel ini. `sessions.user_id`, `password_reset_tokens.email`, dan `personal_access_tokens.tokenable_id` adalah referensi logis saja.
 
 ### `cache`
 
@@ -602,23 +669,40 @@ Fungsi: penyimpanan session database. PK: `id`. IDX: `sessions_user_id_index` (`
 | `payload` | `longtext` | Tidak | — | — | Payload session. |
 | `last_activity` | `int(11)` | Tidak | — | IDX | Waktu aktivitas epoch. |
 
+### `personal_access_tokens`
+
+Fungsi: penyimpanan Bearer Token API Laravel Sanctum (`auth:sanctum`) beserta cakupan izin (*scoped abilities*) dan waktu kedaluwarsa (`expires_at`). PK: `id` (AI). UK: `personal_access_tokens_token_unique` (`token`). IDX: `personal_access_tokens_tokenable_type_tokenable_id_index` (`tokenable_type`, `tokenable_id`) dan `personal_access_tokens_expires_at_index` (`expires_at`). Tanpa FK fisik (relasi polymorphic ke `users`).
+
+| Kolom | Tipe | Null | Default | Kunci | Keterangan |
+|---|---|---:|---|---|---|
+| `id` | `bigint(20) unsigned` | Tidak | — | PK, AI | Identitas token akses. |
+| `tokenable_type` | `varchar(255)` | Tidak | — | IDX komposit | Kelas model pemilik token (`App\Models\User`). |
+| `tokenable_id` | `bigint(20) unsigned` | Tidak | — | IDX komposit | ID pengguna pemilik token. |
+| `name` | `text` | Tidak | — | — | Nama perangkat / klien integrasi (`device_name`). |
+| `token` | `varchar(64)` | Tidak | — | UK | Hash SHA-256 token Sanctum. |
+| `abilities` | `text` | Ya | `NULL` | — | JSON array daftar ability token (`["barang:read", ...]`). |
+| `last_used_at` | `timestamp` | Ya | `NULL` | — | Waktu terakhir token digunakan untuk autentikasi API. |
+| `expires_at` | `timestamp` | Ya | `NULL` | IDX | Waktu kedaluwarsa token (`SANCTUM_TOKEN_EXPIRATION`). |
+| `created_at` | `timestamp` | Ya | `NULL` | — | Waktu dibuat. |
+| `updated_at` | `timestamp` | Ya | `NULL` | — | Waktu diperbarui. |
+
 ## Ringkasan constraint dan referential action
 
 ### Primary key, unique, dan index
 
-- Semua 28 tabel memiliki PK: **22 PK AI** dan **6 PK non-AI** (`cache.key`, `cache_locks.key`, `job_batches.id`, `notifications.id`, `password_reset_tokens.email`, dan `sessions.id`).
-- UK bisnis: `users.email`, `suppliers.kode_supplier`, `warehouses.kode_gudang`, pasangan `warehouse_stocks(barang_id, warehouse_id)`, `barang.kode_barang`, `purchase_orders.nomor_po`, `goods_receipts.nomor_grn`, `document_verification_audits.idempotency_key`, pasangan `stock_predictions(barang_id, process_generation)`, tripel notifikasi prediksi, pasangan receipt prediksi/pengguna, dan `stock_prediction_processes.barang_id`.
-- UK internal tambahan: `failed_jobs.uuid`.
+- Semua 31 tabel memiliki PK: **25 PK AI** dan **6 PK non-AI** (`cache.key`, `cache_locks.key`, `job_batches.id`, `notifications.id`, `password_reset_tokens.email`, dan `sessions.id`).
+- UK bisnis: `users.email`, `suppliers.kode_supplier`, `warehouses.kode_gudang`, pasangan `warehouse_stocks(barang_id, warehouse_id)`, `barang.kode_barang`, `purchase_orders.nomor_po`, `goods_receipts.nomor_grn`, `goods_receipts.receipt_token` (`uq_grn_receipt_token`), `webhook_deliveries.delivery_uuid` (`uq_webhook_deliveries_uuid`), `document_verification_audits.idempotency_key`, pasangan `stock_predictions(barang_id, process_generation)`, tripel notifikasi prediksi, pasangan receipt prediksi/pengguna, dan `stock_prediction_processes.barang_id`.
+- UK internal tambahan: `failed_jobs.uuid` dan `personal_access_tokens.token`.
 - Semua indeks yang tercatat didefinisikan migration dan terbentuk pada migration bersih. Pada MySQL/MariaDB, index FK dapat juga dilayani oleh sisi kiri UK komposit, seperti `warehouse_stocks.barang_id`.
 
 ### Foreign key
 
-Terdapat **38 FK pada skema migration bersih**. Semuanya memakai `ON UPDATE RESTRICT`.
+Terdapat **43 FK pada skema 44 migration bersih**. Semuanya memakai `ON UPDATE RESTRICT`.
 
 | ON DELETE | Jumlah | FK |
 |---|---:|---|
 | `CASCADE` | 15 | `document_verifications.user_id`; `document_verification_audits.document_verification_id`; `goods_receipts.purchase_order_id`; `goods_receipt_items.goods_receipt_id`; `goods_receipt_items.purchase_order_item_id`; `purchase_order_items.purchase_order_id`; `purchase_order_status_histories.purchase_order_id`; `stock_predictions.barang_id`; kedua FK `stock_prediction_notifications`; kedua FK `stock_prediction_notification_reads`; `stock_prediction_processes.barang_id`; `stok_histories.barang_id`; `stok_transaction_actors.stok_transaction_id`. |
-| `SET NULL` | 12 | `barang.supplier_id`; `document_verifications.ocr_corrected_by`; `document_verification_audits.user_id`; `purchase_orders.approved_by`; `purchase_order_status_histories.user_id`; `stock_predictions.analyzed_by`; `stock_prediction_processes.requested_by`; `stock_prediction_processes.stock_prediction_id`; `stok_transactions.supplier_id`; `stok_transactions.reversal_of_id`; `stok_transactions.reversed_by`; `stok_transaction_actors.user_id`. |
+| `SET NULL` | 17 | `barang.supplier_id`; `document_verifications.ocr_corrected_by`; `document_verification_audits.user_id`; `goods_receipts.reversed_by`; `goods_receipt_items.reversed_by`; `purchase_orders.approved_by`; `purchase_order_status_histories.user_id`; `stock_predictions.analyzed_by`; `stock_prediction_processes.requested_by`; `stock_prediction_processes.stock_prediction_id`; `stok_transactions.supplier_id`; `stok_transactions.reversal_of_id`; `stok_transactions.reversed_by`; `stok_transaction_actors.user_id`; `webhook_endpoints.created_by`; `webhook_deliveries.webhook_endpoint_id`; `webhook_deliveries.purchase_order_id`. |
 | `RESTRICT` | 11 | `goods_receipts.warehouse_id`; `goods_receipts.received_by`; `goods_receipt_items.barang_id`; `purchase_orders.supplier_id`; `purchase_orders.warehouse_id`; `purchase_orders.created_by`; `purchase_order_items.barang_id`; `stok_transactions.barang_id`; `stok_transactions.warehouse_stock_id`; `warehouse_stocks.barang_id`; `warehouse_stocks.warehouse_id`. |
 
 ### Referensi logis tanpa FK
@@ -637,12 +721,12 @@ Terdapat **38 FK pada skema migration bersih**. Semuanya memakai `ON UPDATE REST
 4. `stock_prediction_notifications.read_at` masih menyimpan status baca legacy/global, sementara model dan tabel receipt terbaru memakai `stock_prediction_notification_reads` untuk status per pengguna.
 5. Migration awal transaksi stok memakai cascade delete dan migration Multi-Gudang sempat membuat relasi nullable/`SET NULL`; migration koreksi `2026_09_16_030000_enforce_stock_history_item_integrity.php` menghasilkan kontrak akhir wajib/`RESTRICT` untuk `stok_transactions.barang_id` serta `RESTRICT` untuk saldo gudang. Dokumentasi ini memakai keadaan setelah migration terakhir.
 6. `stok_histories` dan `stok_transactions` sama-sama menyimpan mutasi, tetapi hanya `stok_transactions` memiliki supplier, gudang, snapshot, transfer, reversal, biaya, referensi, aktor, dan CHECK integritas. Keduanya tetap didokumentasikan karena masih memiliki tabel/model.
-7. Database deployment MySQL/MariaDB tidak dapat dihubungi saat audit. Status migration, engine/collation, representasi fisik JSON/TIMESTAMP, isi backfill, dan kemungkinan drift terhadap source berstatus **Perlu Uji Produksi**.
+7. Database deployment MySQL lokal (`db_logistik`) sudah diverifikasi pada audit 1 Desember 2026 untuk seluruh 44 migration, kolom baru `warehouses.tipe_gudang`, serta tabel `webhook_endpoints` dan `webhook_deliveries`; lingkungan target produksi/staging tetap harus diverifikasi terpisah (**Perlu Uji Produksi**).
 
-Hal yang selaras: `Barang` memakai nama tabel nonstandar, soft delete, dan `UPDATED_AT = null`; Supplier dan Warehouse memakai soft delete; seluruh `belongsTo` yang dideklarasikan memiliki kolom/FK yang sesuai; relasi Multi-Gudang pada Barang, Warehouse, WarehouseStock, Supplier, dan StokTransaction sesuai skema migration bersih.
+Hal yang selaras: `Barang` memakai nama tabel nonstandar, soft delete, dan `UPDATED_AT = null`; Supplier dan Warehouse memakai soft delete; seluruh `belongsTo` yang dideklarasikan memiliki kolom/FK yang sesuai; relasi Multi-Gudang pada Barang, Warehouse, WarehouseStock, Supplier, dan StokTransaction, serta relasi `WebhookEndpoint`/`WebhookDelivery` sesuai skema migration bersih.
 
 ## Rekonsiliasi dengan ERD
 
-Jumlah tabel bisnis, seluruh 24 FK, nullable, UK, aturan `RESTRICT`/`SET NULL`, stok total, pelaku transaksi, transfer, reversal, harga, dan referensi logis `source_transaction_id` sesuai dengan [`docs/database/erd.md`](database/erd.md). ERD tidak menggambar delapan tabel framework/internal agar tetap terbaca; kamus data ini melengkapinya dengan seluruh 218 kolom hasil migration bersih.
+Jumlah **22 tabel bisnis**, seluruh **43 FK**, nullable, UK, aturan `RESTRICT`/`SET NULL`, stok total, pelaku transaksi, transfer, reversal, harga, manajemen outbound webhook, dan referensi logis `source_transaction_id` sesuai dengan [`docs/database/erd.md`](database/erd.md). ERD tidak menggambar **9 tabel framework/internal** agar tetap terbaca; kamus data ini melengkapinya dengan seluruh **324 kolom** hasil 44 migration bersih (272 kolom bisnis + 52 kolom framework).
 
 ERD juga mencerminkan kardinalitas model-vs-database untuk process prediksi dan membedakan FK fisik dari referensi logis. Tidak ditemukan tabel hasil migration bersih yang hilang dari inventaris ERD.

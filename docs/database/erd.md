@@ -1,6 +1,6 @@
 # ERD Database LogistikKu
 
-Dokumen ini menggambarkan **skema akhir repository** setelah seluruh migration dijalankan berurutan, termasuk supplier, multi-gudang, pengadaan (Purchase Order & Goods Receipt Note), pelaku transaksi, harga beli, transfer, reversal, biaya, dan referensi dokumen. Audit 5 November 2026 menjalankan seluruh migration pada SQLite kosong dan mencocokkan hasilnya dengan model Eloquent serta [Data Dictionary](../data_dictionary.md).
+Dokumen ini menggambarkan **skema akhir repository** setelah seluruh **44 migration** dijalankan berurutan, termasuk supplier, multi-gudang berhierarki (`warehouses.tipe_gudang`), pengadaan (Purchase Order & Goods Receipt Note dengan `receipt_token` & jejak audit reversal), manajemen outbound webhook (`webhook_endpoints` & `webhook_deliveries`), pelaku transaksi, harga beli, transfer, reversal, biaya, dan referensi dokumen. Audit **1 Desember 2026** menjalankan seluruh 44 migration pada SQLite kosong dan mencocokkan hasilnya dengan model Eloquent, skema MySQL lokal `db_logistik`, serta [Data Dictionary](../data_dictionary.md).
 
 ## ERD
 
@@ -38,6 +38,7 @@ erDiagram
         bigint id PK
         varchar kode_gudang UK
         varchar nama_gudang
+        varchar_50 tipe_gudang "nullable; indexed"
         text alamat "nullable"
         text keterangan "nullable"
         boolean is_active "default true"
@@ -102,6 +103,9 @@ erDiagram
         bigint warehouse_id FK "composite UK"
         uint stok "default 0"
         uint stok_minimum "default 0"
+        varchar_50 zone "nullable"
+        varchar_100 rack_location "nullable"
+        varchar_50 bin_code "nullable"
         timestamp created_at "nullable"
         timestamp updated_at "nullable"
     }
@@ -276,11 +280,16 @@ erDiagram
         bigint warehouse_id FK "delete RESTRICT"
         date tanggal_terima
         varchar_100 nomor_surat_jalan "nullable"
+        varchar_64 receipt_token UK "nullable"
         varchar_255 foto_surat_jalan "nullable"
         text catatan "nullable"
         bigint received_by FK "delete RESTRICT"
+        timestamp reversed_at "nullable"
+        bigint reversed_by FK "nullable; delete SET NULL"
+        varchar_255 reversal_reason "nullable"
         timestamp created_at "nullable"
         timestamp updated_at "nullable"
+        timestamp deleted_at "nullable; soft delete"
     }
 
     GOODS_RECEIPT_ITEMS {
@@ -290,6 +299,49 @@ erDiagram
         bigint barang_id FK "delete RESTRICT"
         uint jumlah_diterima
         varchar_255 catatan_kondisi "nullable"
+        timestamp reversed_at "nullable"
+        bigint reversed_by FK "nullable; delete SET NULL"
+        varchar_255 reversal_reason "nullable"
+        timestamp created_at "nullable"
+        timestamp updated_at "nullable"
+        timestamp deleted_at "nullable; soft delete"
+    }
+
+    WEBHOOK_ENDPOINTS {
+        bigint id PK
+        varchar_120 name
+        varchar_2048 url
+        text secret "nullable"
+        longtext_json events
+        smallint timeout_seconds "default 5"
+        tinyint max_attempts "default 4"
+        boolean is_active "default true"
+        varchar_500 description "nullable"
+        bigint created_by FK "nullable; delete SET NULL"
+        timestamp last_triggered_at "nullable"
+        smallint last_status_code "nullable"
+        timestamp created_at "nullable"
+        timestamp updated_at "nullable"
+    }
+
+    WEBHOOK_DELIVERIES {
+        bigint id PK
+        char_36 delivery_uuid UK
+        bigint webhook_endpoint_id FK "nullable; delete SET NULL"
+        bigint purchase_order_id FK "nullable; delete SET NULL"
+        varchar_100 event
+        varchar_2048 target_url
+        varchar_20 status "default pending"
+        tinyint attempts "default 0"
+        tinyint max_attempts "default 4"
+        smallint http_status "nullable"
+        int duration_ms "nullable"
+        longtext_json payload
+        text response_body "nullable"
+        text error_message "nullable"
+        timestamp last_attempted_at "nullable"
+        timestamp next_retry_at "nullable"
+        timestamp delivered_at "nullable"
         timestamp created_at "nullable"
         timestamp updated_at "nullable"
     }
@@ -335,6 +387,11 @@ erDiagram
     GOODS_RECEIPTS ||--o{ GOODS_RECEIPT_ITEMS : "memiliki rincian tiba"
     PURCHASE_ORDER_ITEMS ||--o{ GOODS_RECEIPT_ITEMS : "dipenuhi oleh GRN"
     BARANG ||--o{ GOODS_RECEIPT_ITEMS : "diterima secara fisik"
+    USERS o|--o{ GOODS_RECEIPTS : "mereversal GRN (reversed_by)"
+    USERS o|--o{ GOODS_RECEIPT_ITEMS : "mereversal item GRN (reversed_by)"
+    USERS o|--o{ WEBHOOK_ENDPOINTS : "membuat endpoint (created_by)"
+    WEBHOOK_ENDPOINTS o|--o{ WEBHOOK_DELIVERIES : "memiliki log pengiriman"
+    PURCHASE_ORDERS o|--o{ WEBHOOK_DELIVERIES : "memicu webhook PO"
 ```
 
 [Buka render SVG ERD](../images/database-erd.svg). SVG ini diselaraskan dengan source Mermaid pada audit 5 Oktober 2026.
@@ -349,8 +406,8 @@ Tidak dibuat garis dari `STOK_TRANSACTIONS` ke `STOCK_PREDICTION_PROCESSES`: `so
 |---|---|
 | `users` | Akun pengguna, peran aplikasi, pemilik dokumen, analis/peminta prediksi, aktor audit, dan penerima notifikasi. |
 | `suppliers` | Master supplier aktif/nonaktif; dapat menjadi supplier utama barang dan supplier asal transaksi stok. Soft delete aktif. |
-| `warehouses` | Master gudang aktif/nonaktif. Migration menyediakan `GDG-UTAMA`, `GDG-A`, `GDG-B`, dan `GDG-C` secara idempotent. Soft delete aktif. |
-| `warehouse_stocks` | Saldo dan stok minimum satu barang pada satu gudang; pasangan barang/gudang unik. |
+| `warehouses` | Master gudang aktif/nonaktif dengan klasifikasi hierarki WMS 3-tier (`tipe_gudang`: `central_warehouse`, `regional_hub`, `operational_branch`). Soft delete aktif. |
+| `warehouse_stocks` | Saldo, lokasi rak (`zone`, `rack_location`, `bin_code`), dan stok minimum satu barang pada satu gudang; pasangan barang/gudang unik. |
 | `barang` | Master barang, stok total, harga beli, input estimasi konsumsi, dan lead time. Soft delete aktif. |
 | `stok_transactions` | Ledger mutasi, transfer, reversal, snapshot stok/biaya/supplier, dan referensi dokumen. |
 | `stok_transaction_actors` | Identitas pengguna yang menjalankan setiap transaksi; satu record per transaksi. |
@@ -365,8 +422,10 @@ Tidak dibuat garis dari `STOK_TRANSACTIONS` ke `STOCK_PREDICTION_PROCESSES`: `so
 | `purchase_orders` | Header dokumen pemesanan barang (PO) ke supplier dengan 7 status siklus hidup dan alokasi gudang tujuan. |
 | `purchase_order_items` | Rincian baris item barang yang dipesan pada PO beserta progres kumulatif kuantitas diterima. |
 | `purchase_order_status_histories` | Jejak audit kronologis perpindahan status PO, aktor, dan alasan penolakan/pembatalan. |
-| `goods_receipts` | Dokumen Berita Acara Penerimaan Barang fisik (`GRN-YYYYMMDD-XXXX`) di gudang tujuan. |
-| `goods_receipt_items` | Rincian kuantitas barang fisik yang diterima pada tiap sesi Goods Receipt. |
+| `goods_receipts` | Dokumen Berita Acara Penerimaan Barang fisik (`GRN-YYYYMMDD-XXXX`) di gudang tujuan, dilengkapi `receipt_token` dan jejak audit reversal. |
+| `goods_receipt_items` | Rincian kuantitas barang fisik yang diterima pada tiap sesi Goods Receipt beserta jejak audit reversal per baris. |
+| `webhook_endpoints` | Target endpoint HTTP outbound webhook Purchase Order (`url`, `secret` terenkripsi, `events`, `timeout_seconds`, `max_attempts`, `is_active`). |
+| `webhook_deliveries` | Log pengiriman asinkron outbound webhook (`delivery_uuid`, `status`, `attempts`, `http_status`, `duration_ms`, `payload`, `next_retry_at`). |
 
 Alur stok: supplier dapat menjadi master barang dan snapshot transaksi. Setiap pasangan barang/gudang memiliki satu saldo. Operasi masuk/keluar memperbarui saldo gudang serta total barang; transfer membuat transaksi keluar dan masuk ber-UUID sama tanpa mengubah total; reversal membuat transaksi lawan dan menandai transaksi asli. Harga satuan, referensi, dan pelaku disimpan untuk audit. Transaksi keluar menjadi masukan prediksi.
 
@@ -379,11 +438,11 @@ Alur dokumen: pengguna mengunggah `document_verifications`. Pengguna lain atau p
 - `SET NULL` juga berlaku dari `suppliers` ke `barang.supplier_id` dan `stok_transactions.supplier_id`. Soft delete supplier tidak memicu FK; force delete mempertahankan kedua record anak dan mengosongkan referensinya.
 - `RESTRICT DELETE/UPDATE` melindungi rantai histori utama: `stok_transactions.barang_id`, `stok_transactions.warehouse_stock_id`, `warehouse_stocks.barang_id`, dan `warehouse_stocks.warehouse_id`. Barang, gudang, atau saldo yang masih dipakai tidak dapat dihapus permanen. `stok_transactions.barang_id` wajib terisi (`NOT NULL`).
 - `BarangTrashController` menolak force delete sebelum menyentuh file/data bila barang masih memiliki transaksi, saldo gudang, histori stok legacy, prediksi, notifikasi prediksi, atau proses prediksi. Soft delete tetap menjadi jalur penghapusan normal dan tidak memengaruhi histori.
-- Seluruh **24 FK pada skema migration bersih** memakai `ON UPDATE RESTRICT`.
+- Seluruh **43 FK pada skema migration bersih** memakai `ON UPDATE RESTRICT`.
 - `notifications.notifiable_type/notifiable_id` adalah pasangan polymorphic berindeks, tetapi tidak mempunyai FK database.
 - `stock_prediction_processes.source_transaction_id` tidak mempunyai FK. Penghapusan transaksi tidak dijaga database terhadap nilai ini.
 - Check constraint stok memastikan `barang.stok >= 0`, `barang.harga_beli >= 0`, jumlah transaksi positif, pasangan snapshot sama-sama null atau terisi, snapshot nonnegatif, dan persamaan stok sesuai jenis mutasi.
-- Unique yang didefinisikan migration dan terverifikasi pada migration bersih: `users.email`, `suppliers.kode_supplier`, `warehouses.kode_gudang`, pasangan (`warehouse_stocks.barang_id`, `warehouse_stocks.warehouse_id`), `barang.kode_barang`, `document_verification_audits.idempotency_key`, pasangan (`barang_id`, `process_generation`) pada prediksi, tripel (`stock_prediction_id`, `barang_id`, `status`) pada notifikasi prediksi, pasangan (`stock_prediction_notification_id`, `user_id`) pada status baca, serta `stock_prediction_processes.barang_id`.
+- Unique yang didefinisikan migration dan terverifikasi pada migration bersih: `users.email`, `suppliers.kode_supplier`, `warehouses.kode_gudang`, pasangan (`warehouse_stocks.barang_id`, `warehouse_stocks.warehouse_id`), `barang.kode_barang`, `purchase_orders.nomor_po`, `goods_receipts.nomor_grn`, `goods_receipts.receipt_token` (`uq_grn_receipt_token`), `webhook_deliveries.delivery_uuid` (`uq_webhook_deliveries_uuid`), `document_verification_audits.idempotency_key`, pasangan (`barang_id`, `process_generation`) pada prediksi, tripel (`stock_prediction_id`, `barang_id`, `status`) pada notifikasi prediksi, pasangan (`stock_prediction_notification_id`, `user_id`) pada status baca, serta `stock_prediction_processes.barang_id`.
 - `warehouse_stocks.stok` dan `stok_minimum` nonnegatif: MySQL/MariaDB menegakkannya melalui tipe unsigned, sedangkan jalur SQLite migration memakai check constraint eksplisit.
 - Nilai status dokumen divalidasi oleh event model, bukan check constraint database: proses `menunggu/diproses/selesai/gagal`; hasil keaslian hanya boleh terisi ketika selesai dan bernilai `asli/mencurigakan/palsu`.
 
@@ -443,18 +502,21 @@ Ketidaksesuaian atau relasi yang hanya tersedia di satu lapisan:
 | `purchase_order_status_histories` | Masuk ERD | Riwayat audit transisi status PO. |
 | `goods_receipts` | Masuk ERD | Dokumen penerimaan barang fisik (GRN). |
 | `goods_receipt_items` | Masuk ERD | Rincian item barang yang diterima pada GRN. |
+| `webhook_endpoints` | Masuk ERD | Master endpoint target outbound webhook PO (`/admin/integrations`). |
+| `webhook_deliveries` | Masuk ERD | Log pengiriman dan status retry asinkron outbound webhook PO. |
+| `personal_access_tokens` | Tidak masuk | Infrastruktur token Bearer Laravel Sanctum untuk autentikasi RESTful API v1. |
 | `migrations` | Tidak masuk | Tabel internal Laravel untuk status migration; dibuat oleh migrator, bukan `Schema::create` project. |
 
-Source migration mendefinisikan **27 tabel**. Hasil migration bersih berisi **28 tabel** setelah menyertakan tabel internal `migrations`: 20 tabel bisnis/aplikasi dimasukkan ke ERD dan 8 tabel framework dikecualikan.
+Source migration dan tabel internal membentuk **31 tabel** setelah menyertakan `migrations` dan `personal_access_tokens`: **22 tabel bisnis/aplikasi** dimasukkan ke ERD dan **9 tabel framework/internal** dikecualikan.
 
 ## Validasi
 
-- Audit statis mencakup seluruh **38 file migration** dan model di repository.
-- Seluruh **38 migration** berhasil dijalankan dari nol; hasilnya **28 tabel, 268 kolom, dan 38 FK** (dilengkapi composite indexes performa pengadaan).
-- Migration bersih membuat `GDG-UTAMA`, `GDG-A`, `GDG-B`, dan `GDG-C`. Audit ini memverifikasi jalur migration dan constraint, bukan data deployment.
-- Engine/collation, representasi JSON/timestamp, perilaku constraint, isi backfill, dan drift database target tetap berstatus **Perlu Uji Produksi**.
-- Skema akhir memperhitungkan migration lanjutan: penambahan soft delete/foto/input prediksi/snapshot stok/nomor DO, pemisahan skor, serta penggantian `document_verifications.status` menjadi dua kolom status.
+- Audit statis mencakup seluruh **44 file migration** dan model di repository.
+- Seluruh **44 migration** berhasil dijalankan dari nol pada SQLite bersih; hasilnya **31 tabel, 324 kolom, dan 43 FK** (terdiri dari 22 tabel bisnis dengan 272 kolom dan 9 tabel framework dengan 52 kolom), serta kolom baru `warehouses.tipe_gudang`, `webhook_endpoints`, dan `webhook_deliveries` terverifikasi pada MySQL lokal `db_logistik`.
+- Migration bersih membuat `GDG-UTAMA`, `GDG-A`, `GDG-B`, dan `GDG-C`, sementara `RealisticLogisticsScenarioSeeder` dan lingkungan operasional lokal menata 10 gudang aktif lintas 3 tier WMS.
+- Engine/collation, representasi JSON/timestamp, perilaku constraint, isi backfill, dan drift database target produksi tetap berstatus **Perlu Uji Produksi**.
+- Skema akhir memperhitungkan migration lanjutan: penambahan soft delete/foto/input prediksi/snapshot stok/nomor DO, pemisahan skor, penggantian `document_verifications.status` menjadi dua kolom status, `receipt_token` + jejak reversal GRN, `webhook_endpoints`/`webhook_deliveries`, dan `warehouses.tipe_gudang`.
 - Setiap garis relasi ber-FK pada ERD dicocokkan dengan deklarasi `foreignId()->constrained()` atau `foreign()->references()`; relasi polymorphic tanpa FK diberi label eksplisit.
 - Kardinalitas nullable dan unique dicocokkan dengan migration, bukan diasumsikan dari nama kolom.
-- Render fallback terbaru tersedia pada [`docs/images/database-erd.svg`](../images/database-erd.svg).
-- Source migration, skema SQLite bersih, model, dan test struktural konsisten untuk jumlah tabel/kolom/FK. Perbandingan drift terhadap database deployment belum dapat dilakukan karena koneksinya tidak tersedia.
+- Render fallback SVG sebelumnya tersedia pada [`docs/images/database-erd.svg`](../images/database-erd.svg) (untuk skema terbaru hingga `webhook_endpoints`, `webhook_deliveries`, dan `warehouses.tipe_gudang`, rujuk diagram Mermaid pada dokumen ini).
+- Source migration, skema SQLite bersih, model, dan test struktural konsisten untuk jumlah tabel/kolom/FK. Perbandingan drift terhadap database target produksi tetap harus dijalankan sebelum rilis.
