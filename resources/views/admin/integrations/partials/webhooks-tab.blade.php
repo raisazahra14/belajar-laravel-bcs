@@ -75,6 +75,7 @@
                 <div class="form-group mb-3">
                     <label class="form-label fw-semibold" for="webhook-url">URL Tujuan (HTTP/HTTPS) <span class="text-danger">*</span></label>
                     <input type="url" class="form-control @error('url') is-invalid @enderror" id="webhook-url" name="url" value="{{ old('url') }}" placeholder="https://erp.perusahaan.id/hooks/logistikku-po" maxlength="2048" required>
+                    <small class="text-muted">Hanya URL HTTP/HTTPS publik yang diizinkan (alamat localhost, IP privat, dan metadata cloud diblokir oleh proteksi SSRF).</small>
                 </div>
 
                 <div class="form-group mb-3">

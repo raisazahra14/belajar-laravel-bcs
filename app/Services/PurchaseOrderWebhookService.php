@@ -17,6 +17,8 @@ use Throwable;
 
 class PurchaseOrderWebhookService
 {
+    public function __construct(private ?WebhookUrlSecurityService $urlSecurityService = null) {}
+
     /**
      * Jadwalkan pengiriman outbound webhook setelah transaksi database Purchase Order commit.
      *
@@ -125,6 +127,40 @@ class PurchaseOrderWebhookService
             return false;
         }
 
+        $now = now();
+        $nextAttempt = (int) $delivery->attempts + 1;
+
+        $securityCheck = $this->urlSecurity()->validate($url);
+        if (! $securityCheck['allowed']) {
+            $reason = $this->truncateText($securityCheck['reason'] ?? 'URL webhook diblokir oleh proteksi SSRF.');
+
+            $delivery->update([
+                'status' => WebhookDelivery::STATUS_FAILED,
+                'attempts' => $nextAttempt,
+                'http_status' => null,
+                'duration_ms' => 0,
+                'response_body' => null,
+                'error_message' => $reason,
+                'last_attempted_at' => $now,
+                'next_retry_at' => null,
+            ]);
+
+            $endpoint?->update([
+                'last_triggered_at' => $now,
+                'last_status_code' => null,
+            ]);
+
+            Log::warning('Pengiriman outbound webhook diblokir oleh proteksi SSRF.', [
+                'event' => $delivery->event,
+                'delivery_id' => $delivery->delivery_uuid,
+                'target_url' => $url,
+                'host' => $securityCheck['host'],
+                'reason' => $reason,
+            ]);
+
+            return false;
+        }
+
         $secret = $delivery->webhook_endpoint_id !== null
             ? (string) ($endpoint?->secret ?? '')
             : (string) config('services.webhooks.purchase_order.secret', '');
@@ -136,16 +172,16 @@ class PurchaseOrderWebhookService
         $payloadJson = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (! is_string($payloadJson)) {
             $delivery->update([
-                'attempts' => (int) $delivery->attempts + 1,
+                'attempts' => $nextAttempt,
                 'status' => WebhookDelivery::STATUS_FAILED,
-                'last_attempted_at' => now(),
+                'last_attempted_at' => $now,
                 'error_message' => 'Gagal melakukan serialisasi JSON payload webhook.',
             ]);
 
             return false;
         }
 
-        $unixTimestamp = now()->timestamp;
+        $unixTimestamp = $now->timestamp;
         $headers = [
             'Accept' => 'application/json',
             'Content-Type' => 'application/json',
@@ -158,18 +194,22 @@ class PurchaseOrderWebhookService
         ];
 
         $startedAt = microtime(true);
-        $nextAttempt = (int) $delivery->attempts + 1;
-        $now = now();
 
         try {
-            $response = Http::timeout($timeout)
+            $pendingRequest = Http::timeout($timeout)
                 ->withHeaders($headers)
-                ->withBody($payloadJson, 'application/json')
-                ->post($url);
+                ->withBody($payloadJson, 'application/json');
+
+            if (! $this->urlSecurity()->allowsRedirects()) {
+                $pendingRequest = $pendingRequest->withoutRedirecting();
+            }
+
+            $response = $pendingRequest->post($url);
 
             $durationMs = max(0, (int) round((microtime(true) - $startedAt) * 1000));
             $statusCode = $response->status();
             $bodySnippet = $this->truncateText($response->body());
+            $completedAt = now();
 
             if ($response->successful()) {
                 $delivery->update([
@@ -179,17 +219,46 @@ class PurchaseOrderWebhookService
                     'duration_ms' => $durationMs,
                     'response_body' => $bodySnippet,
                     'error_message' => null,
-                    'last_attempted_at' => $now,
+                    'last_attempted_at' => $completedAt,
                     'next_retry_at' => null,
-                    'delivered_at' => $now,
+                    'delivered_at' => $completedAt,
                 ]);
 
                 $endpoint?->update([
-                    'last_triggered_at' => $now,
+                    'last_triggered_at' => $completedAt,
                     'last_status_code' => $statusCode,
                 ]);
 
                 return true;
+            }
+
+            if ($response->redirect() && ! $this->urlSecurity()->allowsRedirects()) {
+                $delivery->update([
+                    'status' => WebhookDelivery::STATUS_FAILED,
+                    'attempts' => $nextAttempt,
+                    'http_status' => $statusCode,
+                    'duration_ms' => $durationMs,
+                    'response_body' => $bodySnippet,
+                    'error_message' => "Redirect HTTP {$statusCode} ditolak oleh proteksi SSRF outbound webhook.",
+                    'last_attempted_at' => $completedAt,
+                    'next_retry_at' => null,
+                ]);
+
+                $endpoint?->update([
+                    'last_triggered_at' => $completedAt,
+                    'last_status_code' => $statusCode,
+                ]);
+
+                Log::warning('Pengiriman outbound webhook Purchase Order ditolak karena mencoba redirect.', [
+                    'event' => $delivery->event,
+                    'delivery_id' => $delivery->delivery_uuid,
+                    'nomor_po' => data_get($payload, 'data.nomor_po'),
+                    'status_code' => $statusCode,
+                    'location' => $response->header('Location'),
+                    'attempt' => $nextAttempt,
+                ]);
+
+                return false;
             }
 
             $delivery->update([
@@ -198,11 +267,11 @@ class PurchaseOrderWebhookService
                 'duration_ms' => $durationMs,
                 'response_body' => $bodySnippet,
                 'error_message' => "Endpoint mengembalikan HTTP {$statusCode}.",
-                'last_attempted_at' => $now,
+                'last_attempted_at' => $completedAt,
             ]);
 
             $endpoint?->update([
-                'last_triggered_at' => $now,
+                'last_triggered_at' => $completedAt,
                 'last_status_code' => $statusCode,
             ]);
 
@@ -217,6 +286,7 @@ class PurchaseOrderWebhookService
             return false;
         } catch (Throwable $exception) {
             $durationMs = max(0, (int) round((microtime(true) - $startedAt) * 1000));
+            $completedAt = now();
 
             $delivery->update([
                 'attempts' => $nextAttempt,
@@ -224,11 +294,11 @@ class PurchaseOrderWebhookService
                 'duration_ms' => $durationMs,
                 'response_body' => null,
                 'error_message' => $this->truncateText($exception->getMessage()),
-                'last_attempted_at' => $now,
+                'last_attempted_at' => $completedAt,
             ]);
 
             $endpoint?->update([
-                'last_triggered_at' => $now,
+                'last_triggered_at' => $completedAt,
                 'last_status_code' => null,
             ]);
 
@@ -242,6 +312,11 @@ class PurchaseOrderWebhookService
 
             return false;
         }
+    }
+
+    private function urlSecurity(): WebhookUrlSecurityService
+    {
+        return $this->urlSecurityService ?? app(WebhookUrlSecurityService::class);
     }
 
     /**

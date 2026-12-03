@@ -26,3 +26,8 @@ Schedule::command('po:check-overdue --notify')
 Schedule::command('sanctum:prune-expired --hours=24')
     ->daily()
     ->description('Pembersihan harian token Sanctum yang telah kedaluwarsa lebih dari 24 jam');
+
+Schedule::command('webhooks:prune-deliveries')
+    ->dailyAt('02:30')
+    ->withoutOverlapping()
+    ->description('Pembersihan harian log pengiriman webhook (webhook_deliveries) yang melewati masa retensi');

@@ -5,6 +5,7 @@
         "build": "vite build",
         "dev": "vite",
         "test:e2e": "node scripts/e2e/run-e2e.mjs",
+        "test:postman": "node scripts/postman/run-collection.mjs",
         "benchmark:http": "node scripts/benchmark/http-load.mjs",
         "benchmark:web-vitals": "node scripts/benchmark/core-web-vitals.mjs",
         "sync:swagger-ui": "node -e \"const fs=require('fs'),path=require('path');fs.mkdirSync('public/vendor/swagger-ui',{recursive:true});['swagger-ui.css','swagger-ui-bundle.js','swagger-ui-standalone-preset.js','favicon-32x32.png'].forEach(f=>{const src=path.join('node_modules','swagger-ui-dist',f);if(fs.existsSync(src))fs.copyFileSync(src,path.join('public','vendor','swagger-ui',f));});\""

@@ -54,6 +54,16 @@ class SendPurchaseOrderWebhook implements ShouldQueue
         $maxAttempts = max(1, (int) $delivery->max_attempts);
         $isSyncConnection = $this->job === null || $this->job->getConnectionName() === 'sync';
 
+        if ($delivery->status === WebhookDelivery::STATUS_FAILED) {
+            if (! $isSyncConnection) {
+                $this->fail(new RuntimeException(
+                    $delivery->error_message ?: 'Pengiriman webhook dihentikan karena gagal permanen atau diblokir kebijakan keamanan.',
+                ));
+            }
+
+            return;
+        }
+
         if ((int) $delivery->attempts < $maxAttempts) {
             $backoffSchedule = $this->backoff();
             $delayIndex = min(max(0, (int) $delivery->attempts - 1), count($backoffSchedule) - 1);

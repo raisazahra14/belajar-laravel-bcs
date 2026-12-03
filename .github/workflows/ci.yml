@@ -171,6 +171,7 @@ jobs:
             php -l "$file" > /dev/null
           done < <(find app bootstrap config database routes tests -type f -name '*.php' -print0)
           php -l artisan > /dev/null
+          php -l scripts/postman/seed-postman.php > /dev/null
           echo "PHP syntax check passed."
 
       - name: Check PHP code style (Laravel Pint)
@@ -196,32 +197,7 @@ jobs:
           export SESSION_DRIVER=file
           export QUEUE_CONNECTION=sync
           php artisan migrate:fresh --no-interaction
-          php -r '
-            require "vendor/autoload.php";
-            $app = require "bootstrap/app.php";
-            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            $admin = App\Models\User::updateOrCreate(
-                ["email" => "admin@logistikku.test"],
-                ["name" => "Administrator", "role" => "admin", "password" => Illuminate\Support\Facades\Hash::make("password")]
-            );
-            $supplier = App\Models\Supplier::firstOrCreate(
-                ["kode_supplier" => "SUP-CI-001"],
-                ["nama_supplier" => "PT Mitra CI Newman", "is_active" => true]
-            );
-            $wh1 = App\Models\Warehouse::find(1) ?? App\Models\Warehouse::create(["kode_gudang" => "GDG-UTAMA", "nama_gudang" => "Gudang Utama", "is_active" => true]);
-            $wh2 = App\Models\Warehouse::find(2) ?? App\Models\Warehouse::create(["kode_gudang" => "GDG-A", "nama_gudang" => "Gudang A", "is_active" => true]);
-            $barang = App\Models\Barang::firstOrCreate(
-                ["kode_barang" => "BRG-000001"],
-                ["supplier_id" => $supplier->id, "nama_barang" => "Barcode Scanner CI Fixture", "kategori" => "Elektronik", "stok" => 0, "harga_beli" => 1500000, "satuan" => "Unit", "lokasi" => "Rak CI-01"]
-            );
-            app(App\Services\StockAdjustmentService::class)->initializeStock($barang, 50, $wh1->id, "Saldo awal Newman CI");
-            app(App\Services\PurchaseOrderService::class)->createPO([
-                "supplier_id" => $supplier->id,
-                "warehouse_id" => $wh1->id,
-                "tanggal_pesan" => "2026-11-20",
-                "items" => [["barang_id" => $barang->id, "jumlah_pesan" => 5, "harga_satuan" => 1500000]],
-            ], $admin);
-          '
+          php scripts/postman/seed-postman.php
           php artisan serve --host=127.0.0.1 --port=8000 > /tmp/laravel-newman.log 2>&1 &
           server_pid=$!
           for _ in {1..30}; do

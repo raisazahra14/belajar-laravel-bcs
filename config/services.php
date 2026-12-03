@@ -69,6 +69,21 @@ return [
     ],
 
     'webhooks' => [
+        'security' => [
+            'allow_private_targets' => filter_var(env('WEBHOOK_ALLOW_PRIVATE_TARGETS', false), FILTER_VALIDATE_BOOL),
+            'verify_dns' => env('WEBHOOK_VERIFY_DNS') !== null
+                ? filter_var(env('WEBHOOK_VERIFY_DNS'), FILTER_VALIDATE_BOOL)
+                : null,
+            'require_dns_resolution' => env('WEBHOOK_REQUIRE_DNS_RESOLUTION') !== null
+                ? filter_var(env('WEBHOOK_REQUIRE_DNS_RESOLUTION'), FILTER_VALIDATE_BOOL)
+                : null,
+            'allow_redirects' => filter_var(env('WEBHOOK_ALLOW_REDIRECTS', false), FILTER_VALIDATE_BOOL),
+            'allowed_hosts' => array_values(array_filter(array_map(
+                static fn (string $host): string => strtolower(trim($host)),
+                explode(',', (string) env('WEBHOOK_ALLOWED_HOSTS', '')),
+            ))),
+        ],
+        'retention_days' => max(1, (int) env('WEBHOOK_DELIVERIES_RETENTION_DAYS', 30)),
         'purchase_order' => [
             'url' => env('WEBHOOK_PO_URL'),
             'secret' => (string) env('WEBHOOK_PO_SECRET', ''),

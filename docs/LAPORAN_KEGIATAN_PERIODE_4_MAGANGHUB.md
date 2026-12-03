@@ -11,9 +11,11 @@
 - **Nama Aplikasi / Proyek**: **LogistikKu** (Sistem Manajemen Inventaris, Pengadaan Multi-Gudang, & Analitik Logistik Terpadu)
 - **Tech Stack Utama**: PHP 8.2+, Laravel 12, Laravel Sanctum 4, Swagger UI (`swagger-ui-dist`), OpenAPI 3.0.3, MySQL/MariaDB & SQLite, Python 3.10+ (OCR Tesseract & Prediksi ML), PHPUnit 11, Laravel Pint
 - **Acuan Roadmap Teknis**: GitHub Issue `#12` — *Arsitektur RESTful API, Integrasi Endpoint Internal, Pengujian Postman & Dokumentasi OpenAPI*
-- **Status Capaian Saat Ini *(per 24 November 2026)***: **Minggu 1–4 (Materi 1–4), Hardening Fase 4–6, & Ekspansi API 100% SELESAI & TERVERIFIKASI** (`579 Automated Tests PASS`, `6.563 Assertions`, `OpenAPI 3.0.3 Valid (19 Paths / 26 Operasi; 24 Rute Laravel)`, `Outbound Webhook HMAC-SHA256`, `Newman CLI CI`, `Laravel Pint PASSED`, `route:cache READY`)
+- **Status Capaian Saat Ini *(per 2 Desember 2026)***: **Minggu 1–4 (Materi 1–4), Hardening Fase 4–6, Ekspansi API, Observabilitas, Hardening SSRF Webhook, & Paritas Penuh Postman/OpenAPI 100% SELESAI & TERVERIFIKASI** (`611 PHPUnit Tests PASS`, `7.202 Assertions`, `OpenAPI 3.0.3 Valid (19 Paths / 26 Operasi; 24 Rute Laravel)`, `Dynamic OpenAPI Parity Guard`, `Postman Full 24-Route Parity (38 Req / 78 Assertions PASS)`, `Outbound Webhook HMAC-SHA256 + OWASP API7 SSRF Guard + Auto-Pruning`, `Newman CLI CI`, `Laravel Pint PASSED`, `route:cache READY`, `System Health 100%`)
 - **Sifat Dokumen**: **Final Report Document Periode 4** (Menyajikan seluruh rangkaian hasil perancangan arsitektur, realisasi endpoint `/api/v1`, keamanan & koleksi Postman, portal Swagger UI `/docs/api`, spesifikasi OpenAPI 3.0.3, dan panduan integrasi pengembang).
 - **Adendum Pembaruan *(per 1 Desember 2026)***: Penambahan **Bagian 5** yang mendokumentasikan arsitektur observabilitas, rumus skoring bobot `SystemHealthService::checkAll()`, matriks parameter & ambang batas **6 subsistem inti** (`/admin/system-health`), serta bukti kalibrasi hingga kondisi **Optimal 100% (`6/6 healthy`)**.
+- **Adendum Pembaruan *(per 2 Desember 2026)***: Penambahan **Bagian 6** yang mendokumentasikan arsitektur integrasi 2 arah (*Inbound Pull* RESTful API vs *Outbound Push* Async Webhook), pertahanan berlapis **OWASP API7:2023 (SSRF Guard)** pada validasi input, resolusi DNS `A/AAAA`, `withoutRedirecting()`, serta retensi & *auto-pruning* log `webhook_deliveries` (`webhooks:prune-deliveries`) lengkap dengan diagram visual alur end-to-end.
+- **Adendum Pembaruan *(Paritas Penuh API v1, Newman CI, & Dynamic OpenAPI Guard)***: Pembaruan koleksi Postman menjadi **38 Request / 6 Folder (78/78 Assertions PASS)** untuk cakupan 100% seluruh 24 rute (26 operasi) `/api/v1/*` dan 7 skenario negatif OWASP, penambahan shared seeder `scripts/postman/seed-postman.php` pada **Newman CLI CI**, runner lokal terotomasi (`scripts/postman/run-collection.mjs`), serta **Dynamic OpenAPI Parity Guard** (`tests/Support/OpenApiSpecInspector.php` + `ApiDocumentationTest`).
 
 ---
 
@@ -338,7 +340,7 @@ Seluruh rancangan teoretis di atas telah diimplementasikan menjadi artefak kode 
 | **Tugas 4.1 (Spesifikasi OpenAPI 3.0.3)** | [`docs/openapi.yaml`](./openapi.yaml) | Spesifikasi OpenAPI `3.0.3` lengkap sepanjang 2.617 baris yang mendokumentasikan **12 path / 13 operasi aktif `/api/v1/*`** dalam 5 grup tag, skema keamanan `BearerAuth` (Sanctum), seluruh *path params*, *query params*, *request body* JSON + contoh skenario nyata (termasuk `BarcodeSingleScan` & `BatchItemsReceive`), skema `JsonResource`, serta respon `200`, `201`, `400`, `401`, `403`, `404`, `409`, `422`, `429`, dan `500` sesuai kontrak `ApiResponses`. |
 | **Tugas 4.2 (Portal Swagger UI `/docs/api`)** | [`ApiDocumentationController.php`](../app/Http/Controllers/ApiDocumentationController.php) · [`resources/views/docs/api.blade.php`](../resources/views/docs/api.blade.php) · [`public/vendor/swagger-ui/`](../public/vendor/swagger-ui/) · [`routes/web.php`](../routes/web.php) · [`ApiStatusController.php`](../app/Http/Controllers/Api/V1/ApiStatusController.php) · [`skydash.blade.php`](../resources/views/layouts/skydash.blade.php) · [`package.json`](../package.json) | Menyediakan rute publik `GET /docs/api` (*Developer Portal* Swagger UI interaktif dengan fitur **Authorize** & **Try it out**) serta `GET /docs/openapi.yaml` (`application/yaml`, header `X-API-Version: v1.0` & `nosniff`). Aset `swagger-ui-dist` dibundel **secara lokal** (`sync:swagger-ui`) agar halaman berjalan 100% *offline* tanpa ketergantungan CDN pihak ketiga, dilengkapi panduan cepat *Try it out*, menu *Developer → Dokumentasi API* di sidebar aplikasi, dan tautan HATEOAS (`links.docs`, `links.openapi`) di `GET /api/v1/status`. |
 | **Tugas 4.3 (Panduan Integrasi Pengembang)** | [`docs/api_integration_guide.md`](./api_integration_guide.md) | Panduan teknis langkah demi langkah mencakup cara memperoleh & mencabut Sanctum Bearer Token, *Principle of Least Privilege* (`abilities[]`), matriks role vs ability, aturan *rate limit* (`60/menit`), *idempotency guard* (`reference_number`, `receipt_token`), *data masking*, matriks kode error & troubleshooting lengkap (`400`–`503`), serta contoh kode end-to-end **cURL**, **Python (`requests`)**, **JavaScript (`fetch`)**, dan **JavaScript (`axios` + interceptors)**. |
-| **Tugas 4.4 (Finalisasi Laporan & Pengujian)** | [`docs/LAPORAN_KEGIATAN_PERIODE_4_MAGANGHUB.md`](./LAPORAN_KEGIATAN_PERIODE_4_MAGANGHUB.md) · [`docs/arsitektur_rest_api.md`](./arsitektur_rest_api.md) · [`docs/README.md`](./README.md) · [`tests/Feature/ApiDocumentationTest.php`](../tests/Feature/ApiDocumentationTest.php) | Memfinalisasi laporan kegiatan Periode 4, memperbarui arsitektur & indeks dokumentasi, menyusun matriks uji Postman, serta menambahkan 6 pengujian otomatis `ApiDocumentationTest`. |
+| **Tugas 4.4 (Finalisasi Laporan & Pengujian)** | [`docs/LAPORAN_KEGIATAN_PERIODE_4_MAGANGHUB.md`](./LAPORAN_KEGIATAN_PERIODE_4_MAGANGHUB.md) · [`docs/arsitektur_rest_api.md`](./arsitektur_rest_api.md) · [`docs/README.md`](./README.md) · [`tests/Support/OpenApiSpecInspector.php`](../tests/Support/OpenApiSpecInspector.php) · [`tests/Feature/ApiDocumentationTest.php`](../tests/Feature/ApiDocumentationTest.php) | Memfinalisasi laporan kegiatan Periode 4, memperbarui arsitektur & indeks dokumentasi, menyusun matriks uji Postman, serta menambahkan **8 pengujian otomatis (`207 assertions`)** bersama `tests/Support/OpenApiSpecInspector.php` yang memverifikasi paritas dinamis 100% rute Laravel ↔ `openapi.yaml` ↔ koleksi Postman. |
 
 #### B. Tautan Resmi Dokumentasi OpenAPI & Developer Portal
 
@@ -364,36 +366,55 @@ Seluruh rancangan teoretis di atas telah diimplementasikan menjadi artefak kode 
    - Rute legacy non-versioned (`/api/login`, `/api/purchase-orders/*`) dilindungi middleware `deprecated.api` (`AddLegacyApiDeprecationHeaders`) yang memancarkan header `Deprecation: true`, `Sunset`, dan `Link: </api/v1/...>; rel="successor-version"`.
    - Pipeline GitHub Actions (`.github/workflows/ci.yml`) mengeksekusi otomatis koleksi Postman via `newman` pada setiap PR/push ke `main`.
 
-#### D. Matriks Verifikasi Pengujian Postman (19 Skenario / 6 Folder) & Lampiran Tangkapan Layar
+#### D. Matriks Verifikasi Pengujian Postman (38 Request / 6 Folder — 100% Paritas 24 Rute) & Lampiran Tangkapan Layar
 
-Koleksi Postman [`LogistikKu_API_v1.postman_collection.json`](./postman/LogistikKu_API_v1.postman_collection.json) memuat **19 request dalam 6 folder** yang seluruhnya dilengkapi skrip validasi otomatis `pm.test(...)`:
+Koleksi Postman [`LogistikKu_API_v1.postman_collection.json`](./postman/LogistikKu_API_v1.postman_collection.json) memuat **38 request dalam 6 folder (78 assertion otomatis `pm.test(...)`)** yang mencakup 100% seluruh **24 rute / 26 operasi HTTP `/api/v1/*`** beserta skenario multi-role dan uji negatif OWASP:
 
 | Folder Postman | Request / Skenario Uji | Validasi Otomatis (`pm.test(...)`) & Hasil yang Diverifikasi |
 |---|---|---|
-| **01. Status & Health Contract** | `GET /api/v1/status` | Status `200`, header `X-API-Version: v1.0`, amplop `{success, message, data, meta}`. |
-| **02. Autentikasi Sanctum** | `POST /api/v1/auth/login` | Status `200`, terbit `token` Bearer, daftar `abilities`, `expires_at`, tanpa field `password`, otomatis menyimpan `{{bearer_token}}`. |
-| **02. Autentikasi Sanctum** | `GET /api/v1/auth/me` | Status `200`, memuat `token_abilities` & `token_expires_at`, menyembunyikan `password` & `remember_token`. |
-| **02. Autentikasi Sanctum** | `POST /api/v1/auth/logout` | Status `200`, `success: true`, mencabut token akses aktif lalu menerbitkan ulang token untuk eksekusi CI Newman lanjutan. |
-| **03. Master Barang & Stok** | `GET /api/v1/barang` | Status `200`, array data terpaginasi, `meta` memuat `current_page`, `per_page`, `total`, `last_page`, dan HATEOAS `links`. |
-| **03. Master Barang & Stok** | `GET /api/v1/barang/{barang_id}` | Status `200`, memuat detail barang lengkap beserta array distribusi `warehouse_stocks`. |
-| **03. Master Barang & Stok** | `GET /api/v1/barang/{barang_id}/check-stock` | Status `200`, memuat `is_available`, `available_stock`, `requested_qty`, dan `shortage`. |
-| **03. Master Barang & Stok** | `POST /api/v1/barang` *(Admin)* | Status `201` + header `Location`, `kode_barang` format `BRG-######`, menyimpan `{{created_barang_id}}`. |
-| **03. Master Barang & Stok** | `PATCH /api/v1/barang/{created_barang_id}` *(Admin)* | Status `200`, pembaruan parsial `lokasi` dan `harga_beli` terverifikasi. |
-| **03. Master Barang & Stok** | `DELETE /api/v1/barang/{created_barang_id}` *(Admin)* | Status `200`, soft-delete berhasil dengan properti `deleted_at` terisi. |
-| **04. Mutasi & Transfer Stok** | `POST /api/v1/stok/adjust` | Status `201`, memuat `StockTransactionResource` (`stok_sebelum` → `stok_sesudah`) dengan `reference_number` unik. |
-| **04. Mutasi & Transfer Stok** | `POST /api/v1/stok/transfer` | Status `201`, memuat `transfer_group_uuid`, `reference_number`, serta pasangan transaksi `out` & `in`. |
-| **05. Pengadaan Terpadu (PO & GRN)** | `GET /api/v1/purchase-orders` | Status `200`, daftar terpaginasi, dan verifikasi *data masking* (`creator` tidak mengekspos `email`). |
-| **05. Pengadaan Terpadu (PO & GRN)** | `POST /api/v1/purchase-orders` | Status `201` + header `Location`, status awal `draft`, otomatis menyimpan `{{purchase_order_id}}`. |
-| **05. Pengadaan Terpadu (PO & GRN)** | `GET /api/v1/purchase-orders/{purchase_order_id}` | Status `200`, memuat `id`, `nomor_po`, `status`, dan array `items`. |
-| **05. Pengadaan Terpadu (PO & GRN)** | `POST /api/v1/purchase-orders/{purchase_order_id}/receive` | Kontrak JSON standar (`200 OK` untuk PO *approved* atau `422` bila masih *draft*) dengan `barcode` & `receipt_token`. |
-| **06. Negative & Security (OWASP)** | `GET /api/v1/barang` (tanpa token) | Status `401 UNAUTHENTICATED` + header keamanan OWASP (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`). |
-| **06. Negative & Security (OWASP)** | `GET /api/v1/barang?sort=...DROP TABLE...` | Status `422 VALIDATION_ERROR`, whitelist `sort` menolak payload SQL injection (`errors.sort`). |
-| **06. Negative & Security (OWASP)** | `POST /api/v1/auth/login` (`abilities: ["superadmin:root"]`) | Menolak eskalasi privilege (`422` / `401`) dengan amplop error JSON standar tanpa bocoran internal. |
+| **01. Status & Health Contract** | `GET /api/v1/status` | Status `200`, header `X-API-Version: v1.0`, amplop `{success, message, data, meta}`, dan HATEOAS `links` (`self`, `docs`, `openapi`). |
+| **02. Autentikasi Sanctum & Token Abilities** | `POST /api/v1/auth/login` *(Admin)* | Status `200`, terbit `token` Bearer, daftar `abilities` Admin, `expires_at`, tanpa field `password`, otomatis menyimpan `{{bearer_token}}`. |
+| **02. Autentikasi Sanctum & Token Abilities** | `GET /api/v1/auth/me` | Status `200`, memuat `token_abilities` & `token_expires_at`, menyembunyikan `password` & `remember_token`. |
+| **02. Autentikasi Sanctum & Token Abilities** | `POST /api/v1/auth/logout` | Status `200`, `success: true`, mencabut token akses aktif lalu menerbitkan ulang token via `pm.sendRequest` untuk eksekusi CI berurutan. |
+| **02. Autentikasi Sanctum & Token Abilities** | `POST /api/v1/auth/login` *(Manager — Approval Scope)* | Status `200`, role `manager`, memiliki ability `po:approve` tanpa `po:receive`, otomatis menyimpan `{{manager_bearer_token}}`. |
+| **02. Autentikasi Sanctum & Token Abilities** | `POST /api/v1/auth/login` *(Staff — Operational Scope)* | Status `200`, role `staff`, memiliki ability `po:receive` tanpa `po:approve`, otomatis menyimpan `{{staff_bearer_token}}`. |
+| **03. Master Barang & Ketersediaan Stok Real-Time** | `GET /api/v1/barang` | Status `200`, array data terpaginasi, `meta` memuat `current_page`, `per_page`, `total`, `last_page`, dan HATEOAS `links`. |
+| **03. Master Barang & Ketersediaan Stok Real-Time** | `GET /api/v1/barang/{barang_id}` | Status `200`, memuat detail barang lengkap, array distribusi `warehouse_stocks`, nilai numerik `harga_beli` (Admin), serta menyimpan `{{barcode_sample}}`. |
+| **03. Master Barang & Ketersediaan Stok Real-Time** | `GET /api/v1/barang/{barang_id}/check-stock` | Status `200`, memuat `is_available`, `available_stock`, `requested_qty`, dan `shortage`. |
+| **03. Master Barang & Ketersediaan Stok Real-Time** | `POST /api/v1/barang` *(Admin)* | Status `201` + header `Location`, `kode_barang` format `BRG-######`, menyimpan `{{created_barang_id}}`. |
+| **03. Master Barang & Ketersediaan Stok Real-Time** | `PUT /api/v1/barang/{created_barang_id}` *(Admin)* | Status `200`, pembaruan penuh seluruh atribut utama barang (`nama_barang`, `lokasi`, `harga_beli`) terverifikasi. |
+| **03. Master Barang & Ketersediaan Stok Real-Time** | `PATCH /api/v1/barang/{created_barang_id}` *(Admin)* | Status `200`, pembaruan parsial `lokasi` (`Rak CI-02`) dan `harga_beli` (`1550000`) terverifikasi. |
+| **03. Master Barang & Ketersediaan Stok Real-Time** | `DELETE /api/v1/barang/{created_barang_id}` *(Admin)* | Status `200`, soft-delete berhasil dengan properti `deleted_at` terisi. |
+| **04. Mutasi, Transfer & Reversal Stok** | `POST /api/v1/stok/adjust` | Status `201`, memuat `StockTransactionResource` (`stok_sebelum` → `stok_sesudah`) dengan `{{adjust_reference_number}}` unik dan menyimpan `{{adjust_transaction_id}}`. |
+| **04. Mutasi, Transfer & Reversal Stok** | `POST /api/v1/stok/transfer` | Status `201`, memuat `transfer_group_uuid`, `reference_number`, serta pasangan transaksi `out` & `in`. |
+| **04. Mutasi, Transfer & Reversal Stok** | `POST /api/v1/stok/{adjust_transaction_id}/reverse` | Status `200`, mengembalikan `original_transaction.reversed_at` terisi serta `reversal_transaction.reversal_of_id` yang tertaut ke mutasi asal. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `GET /api/v1/purchase-orders` | Status `200`, daftar terpaginasi, dan verifikasi *data masking* (`creator` tidak mengekspos `email`). |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders` *(Draft PO A)* | Status `201` + header `Location`, status awal `draft`, otomatis menyimpan `{{purchase_order_id}}`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `GET /api/v1/purchase-orders/{purchase_order_id}` | Status `200`, memuat `id`, `nomor_po`, `status`, dan array `items`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `PUT /api/v1/purchase-orders/{purchase_order_id}` | Status `200`, pembaruan penuh Draft PO mempertahankan status `draft` dengan `catatan` terbaru. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `PATCH /api/v1/purchase-orders/{purchase_order_id}` | Status `200`, pembaruan Draft PO melalui `PATCH` mengubah `items[0].jumlah_pesan` menjadi `5`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders/{purchase_order_id}/submit` | Status `200`, transisi status `draft` → `pending_approval`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders/{purchase_order_id}/withdraw` | Status `200`, penarikan pengajuan mengembalikan status menjadi `draft`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders/{purchase_order_id}/submit` *(Ulang)* | Status `200`, mengajukan kembali PO ke status `pending_approval` sebelum pengujian penolakan. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders/{purchase_order_id}/reject` *(Manager)* | Status `200`, penolakan oleh `{{manager_bearer_token}}` mengubah status menjadi `rejected`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders/{purchase_order_id}/revise` | Status `200`, mengembalikan PO `rejected` → `draft` untuk revisi. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders/{purchase_order_id}/submit` *(Pasca Revisi)* | Status `200`, mengajukan kembali PO pasca revisi ke status `pending_approval`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders/{purchase_order_id}/approve` *(Manager)* | Status `200`, persetujuan *Maker-Checker* valid oleh `{{manager_bearer_token}}` mengubah status menjadi `approved`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders/{purchase_order_id}/receive` *(GRN Barcode)* | Status `200 OK`, penerimaan parsial via `{{barcode_sample}}` + `{{grn_receipt_token}}` mencatat `goods_receipts` dan status `partially_received`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders` *(Draft PO B)* | Status `201`, membuat PO baru berstatus `draft` dan menyimpan `{{cancel_po_id}}`. |
+| **05. Pengadaan Terpadu (Siklus Penuh PO & Barcode GRN)** | `POST /api/v1/purchase-orders/{cancel_po_id}/cancel` | Status `200`, membatalkan PO B sehingga status berubah menjadi `cancelled`. |
+| **06. Negative & Security Test Scenarios (OWASP)** | `GET /api/v1/barang` (tanpa token) | Status `401 UNAUTHENTICATED` + header keamanan OWASP (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`). |
+| **06. Negative & Security Test Scenarios (OWASP)** | `GET /api/v1/barang?sort=...DROP TABLE...` | Status `422 VALIDATION_ERROR`, whitelist `sort` menolak payload SQL injection (`errors.sort`). |
+| **06. Negative & Security Test Scenarios (OWASP)** | `POST /api/v1/auth/login` (`abilities: ["superadmin:root"]`) | Menolak eskalasi privilege (`422` / `401`) dengan amplop error JSON standar `{success, message, errors, code}`. |
+| **06. Negative & Security Test Scenarios (OWASP)** | `POST /api/v1/stok/adjust` (replay `{{adjust_reference_number}}`) | Status `409 CONFLICT`, Idempotency Guard menolak pengulangan `reference_number` duplikat. |
+| **06. Negative & Security Test Scenarios (OWASP)** | `POST /api/v1/purchase-orders/{maker_checker_po_id}/approve` *(Pembuat Sendiri)* | Status `422 GUARD_FAILED`, aturan *Maker-Checker* menolak pembuat PO menyetujui PO miliknya sendiri. |
+| **06. Negative & Security Test Scenarios (OWASP)** | `POST /api/v1/purchase-orders/{maker_checker_po_id}/approve` *(Role Staff)* | Status `403 FORBIDDEN`, middleware Sanctum `ability:po:approve` menolak akses approve oleh role `staff`. |
+| **06. Negative & Security Test Scenarios (OWASP)** | `GET /api/v1/barang/{barang_id}` *(Role Staff — Data Masking)* | Status `200`, memastikan field finansial `harga_beli` disamarkan (`null`) untuk role `staff`. |
 
-*(Catatan Eksekusi Runner: Request `POST /api/v1/auth/logout` dilengkapi skrip login ulang otomatis via `pm.sendRequest` agar eksekusi penuh **Postman Collection Runner** maupun **Newman CLI** tetap dapat melanjutkan Folder 03–06 secara berurutan).*
+*(Catatan Eksekusi Runner: Request `POST /api/v1/auth/logout` dilengkapi skrip login ulang otomatis via `pm.sendRequest` agar eksekusi penuh **Postman Collection Runner**, [`scripts/postman/run-collection.mjs`](../scripts/postman/run-collection.mjs), maupun **Newman CLI** CI tetap dapat melanjutkan seluruh 38 request secara deterministik dengan shared seeder [`scripts/postman/seed-postman.php`](../scripts/postman/seed-postman.php)).*
 
 > **Lampiran Bukti Tangkapan Layar Pengujian Postman & Portal Swagger UI:**  
-> - **Bukti Pengujian Postman Collection Runner:** Hasil eksekusi seluruh 19 skenario koleksi [`LogistikKu_API_v1.postman_collection.json`](./postman/LogistikKu_API_v1.postman_collection.json) dengan environment [`LogistikKu_Local.postman_environment.json`](./postman/LogistikKu_Local.postman_environment.json) (`19/19 Requests Executed`, `39/39 Assertions Passed 100%`):
+> - **Bukti Pengujian Postman Collection Runner:** Hasil eksekusi langsung seluruh **38 request / 6 folder** koleksi [`LogistikKu_API_v1.postman_collection.json`](./postman/LogistikKu_API_v1.postman_collection.json) dengan environment [`LogistikKu_Local.postman_environment.json`](./postman/LogistikKu_Local.postman_environment.json) (`38/38 Requests Executed`, `78/78 Assertions Passed 100%`, `0 Failed`, total durasi `31285 ms`, rata-rata `777.1 ms` via `npm run test:postman -- --screenshot docs/images/postman-collection-runner-periode-4.png`):
 >
 >   ![Bukti Pengujian Postman Collection Runner Periode 4](./images/postman-collection-runner-periode-4.png)  
 > - **Bukti Portal Dokumentasi Interaktif Swagger UI (`/docs/api`):** Tampilan portal interaktif `http://127.0.0.1:8000/docs/api` dengan indikator **API Operational**, fitur **Authorize**, dan daftar operasi OpenAPI 3.0.3:  
@@ -455,7 +476,7 @@ Penentuan status keseluruhan (`overall.status` & `overall.label`) mengikuti prio
 |---:|---|---|---|---|
 | **1** | **Database & Skema Transaksional** (`checkDatabase()`, `checkStockConsistency()`) | Koneksi SQL (`SELECT 1`), latensi kueri (`ms`), jumlah migrasi, 5 tabel inti (`barang`, `purchase_orders`, `goods_receipts`, `document_verifications`, `stock_predictions`), rekonsiliasi `barang.stok` vs `SUM(warehouse_stocks.stok)` *(non-deleted `barang`)* | `SELECT 1` berhasil, latensi `<= 250.0 ms`, 5 tabel inti tersedia, dan `mismatched_item_count === 0` | • **`critical`**: Eksepsi koneksi DB.<br>• **`warning`**: Latensi `> 250.0 ms`, tabel inti belum lengkap, atau terdapat selisih stok master vs gudang (`mismatched_item_count > 0`). |
 | **2** | **Queue Worker (OCR & Prediksi Stok)** (`checkQueue()`) | Driver antrean, jumlah job pending (`default` & `stock-predictions`), usia job tertua (`oldest_pending_seconds`), jumlah `failed_jobs`, dan heartbeat worker (`system:heartbeat:queue` via `Queue::looping` & `Queue::after` pada [`AppServiceProvider.php`](../app/Providers/AppServiceProvider.php), throttle `30 dtk`, TTL cache `3600 dtk`, stale `> 300 dtk`) | `failed_jobs <= 5`, `oldest_pending_seconds <= 600` (10 menit), dan jika driver non-`sync` masih punya antrean dengan usia `> 120 dtk` maka `worker_heartbeat.is_alive === true` | • **`warning`**: `failed_jobs > 5`, job tertua `> 600 dtk`, antrean `> 0` berumur `> 120 dtk` tanpa heartbeat worker aktif, atau tabel `jobs`/`failed_jobs` gagal dibaca. |
-| **3** | **Task Scheduler (Cron & Overdue Monitor)** (`checkScheduler()`) | Keberadaan dan usia heartbeat `system:heartbeat:scheduler` pada cache aktif (diisi perintah `system:heartbeat` tiap menit di [`routes/console.php`](../routes/console.php), TTL `3600 dtk`), memantau jadwal `system:heartbeat`, `po:check-overdue --notify` (08:00 harian), dan `sanctum:prune-expired --hours=24` | Heartbeat tercatat dan `age_seconds <= 180 dtk` (`SCHEDULER_STALE_AFTER_SECONDS = 180`) | • **`warning`**: Heartbeat belum pernah tercatat (`never_recorded`) atau usia `> 180 dtk` (`stale`). |
+| **3** | **Task Scheduler (Cron & Overdue Monitor)** (`checkScheduler()`) | Keberadaan dan usia heartbeat `system:heartbeat:scheduler` pada cache aktif (diisi perintah `system:heartbeat` tiap menit di [`routes/console.php`](../routes/console.php), TTL `3600 dtk`), memantau jadwal `system:heartbeat`, `po:check-overdue --notify` (08:00 harian), `sanctum:prune-expired --hours=24` (harian), dan `webhooks:prune-deliveries` (02:30 harian) | Heartbeat tercatat dan `age_seconds <= 180 dtk` (`SCHEDULER_STALE_AFTER_SECONDS = 180`) | • **`warning`**: Heartbeat belum pernah tercatat (`never_recorded`) atau usia `> 180 dtk` (`stale`). |
 | **4** | **Python AI Runtime (ML & OCR Engine)** (`checkPythonRuntime()`) | Validitas executable (`PYTHON_EXECUTABLE`), keberadaan `python/.venv`, versi Python, serta ketersediaan **5 paket inti**: `numpy`, `sklearn`, `cv2`, `pymupdf` (atau `fitz`), dan `pytesseract`. Pada Windows, probe menyuntikkan `SYSTEMROOT`, `WINDIR`, dan `PYTHONHASHSEED=0`, serta `candidateSitePackagesDirectories()` memindai `python/.venv` maupun `Lib/site-packages` instalasi Windows non-venv | Executable/venv siap dan **5/5 paket inti** terdeteksi | • **`critical`**: Executable gagal berjalan **dan** direktori `python/.venv` tidak ditemukan.<br>• **`warning`**: Jumlah paket terdeteksi `< 5/5`. |
 | **5** | **Tesseract OCR Engine** (`checkTesseractOcr()`) | Biner pada `TESSERACT_EXECUTABLE` atau path standar OS (`C:\Program Files\Tesseract-OCR\tesseract.exe` / `/usr/bin/tesseract`), respons `--version`, serta model bahasa `tessdata` (`eng`, `ind`) | Biner `tesseract` terdeteksi dan aktif (`available === true`) | • **`warning`**: Biner `tesseract` tidak ditemukan pada konfigurasi maupun path standar OS. |
 | **6** | **Storage & File System Readiness** (`checkStorageReadiness()`, `isDirectoryWritable()`) | Izin tulis disk `local` (`storage/app/private`) & `public` (`storage/app/public`) dengan fallback *atomic write probe* di Windows, status symlink/junction `public/storage`, serta sisa kapasitas disk bebas (`free_space_gb`) | `local_disk_writable === true`, `public_disk_writable === true`, `storage_symlink_ready === true`, dan sisa disk `>= 1.0 GB` | • **`critical`**: Salah satu disk (`local` atau `public`) tidak dapat ditulis.<br>• **`warning`**: Symlink/junction `public/storage` belum dibuat atau ruang disk bebas `< 1.0 GB`. |
@@ -478,7 +499,65 @@ Untuk memastikan skor **100%** mencerminkan kesiapan operasional nyata (bukan se
 
 ---
 
-## 6. Daftar Referensi & Pustaka Teknis
+## 6. Hardening Keamanan Outbound Webhook (OWASP API7: SSRF), Retensi Log, & Arsitektur Integrasi 2 Arah (2 Desember 2026)
+
+Sebagai penguatan keamanan lanjutan di penghujung Periode 4, sistem integrasi **LogistikKu** dilengkapi proteksi menyeluruh terhadap ancaman **Server-Side Request Forgery (SSRF — OWASP API7:2023)** pada jalur *Outbound Webhook* serta mekanisme retensi dan pembersihan otomatis log `webhook_deliveries`.
+
+### 6.1 Arsitektur Integrasi 2 Arah: RESTful API (*Inbound Pull*) vs Outbound Webhook (*Outbound Push*)
+
+Dalam ekosistem integrasi LogistikKu, **RESTful API** dan **Outbound Webhook** sama-sama termasuk keluarga integrasi berbasis **HTTP/JSON**, namun bekerja pada arah komunikasi dan pemicu yang saling melengkapi:
+
+![Arsitektur Integrasi End-to-End LogistikKu: RESTful API & Outbound Webhook](./images/arsitektur-integrasi-rest-api-dan-webhook-end-to-end.png)
+
+| Dimensi | RESTful API (`/api/v1/*`) — *Inbound Pull* | Outbound Webhook — *Outbound Push* |
+|---|---|---|
+| **Pola & Arah Komunikasi** | *On-Demand Request–Response* (sistem eksternal memanggil LogistikKu) | *Event-Driven HTTP Callback* / *Reverse API* (LogistikKu mendorong notifikasi ke sistem mitra) |
+| **Pemicu Utama** | Permintaan klien (POS, Barcode Scanner, ERP) saat membaca stok, mutasi/transfer/reversal stok, atau memproses PO & GRN | Perubahan status Purchase Order (`approved`, `completed`, dll.) setelah transaksi database berhasil *commit* (`dispatchAfterCommit()`) |
+| **Eksekusi & Keandalan** | Sinkron langsung mengembalikan *Unified JSON Envelope* (`200`/`201`/`4xx`, `X-API-Version: v1.0`) + dokumentasi `/docs/api` | Asinkron via queue worker [`SendPurchaseOrderWebhook`](../app/Jobs/SendPurchaseOrderWebhook.php) dengan *exponential backoff* (`10s → 60s → 300s`) dan log `webhook_deliveries` |
+| **Lapisan Keamanan** | Sanctum *Scoped Token Abilities*, Rate Limit `60 req/m`, OWASP Headers, CORS, *Data Masking*, & Idempotency `409` | Tanda tangan `HMAC-SHA256` (`X-LogistikKu-Signature` + timestamp) di sisi penerima serta **OWASP API7 SSRF Guard + `withoutRedirecting()`** di sisi pengirim |
+
+### 6.2 Pertahanan Berlapis OWASP API7:2023 (Proteksi SSRF Outbound Webhook)
+
+Karena fitur Pusat Integrasi (`/admin/integrations`) mengizinkan admin mendaftarkan URL tujuan webhook, server aplikasi berisiko disalahgunakan untuk memindai jaringan internal, layanan lokal (`localhost`/Redis/MySQL), atau endpoint metadata cloud (`169.254.169.254`) apabila URL tidak divalidasi secara ketat di setiap tahap eksekusi.
+
+![Alur Proteksi SSRF Webhook & Pruning Log — LogistikKu](./images/alur-ssrf-webhook-dan-pruning.png)
+
+| Lapisan Pertahanan | Artefak Kode | Mekanisme Pengamanan (*Defense in Depth*) |
+|---|---|---|
+| **1. Mesin Kebijakan SSRF Pusat** | [`app/Services/WebhookUrlSecurityService.php`](../app/Services/WebhookUrlSecurityService.php) | • Wajib skema `http`/`https` dan menolak kredensial URL (`user:pass@`) bahkan saat mode override aktif.<br>• Memblokir hostname & akhiran internal/metadata (`localhost`, `*.localhost`, `*.local`, `*.internal`, `*.localdomain`, `*.home.arpa`, `metadata.google.internal`, `metadata.goog`, `host.docker.internal`) tanpa memblokir TLD pengujian RFC 2606 (`.test`).<br>• Memeriksa rentang IPv4/IPv6 privat, loopback, link-local, metadata, & CGNAT secara biner via `inet_pton()` (termasuk membongkar IPv4-mapped `::ffff:127.0.0.1` & NAT64) serta menolak format IP numerik tersamarkan (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`).<br>• Melakukan resolusi DNS `DNS_A` & `DNS_AAAA` sebelum request untuk mencegah serangan *DNS rebinding* (menolak host jika ada satu saja IP hasil resolusi yang non-publik). |
+| **2. Validasi Input FormRequest** | [`app/Rules/SafeWebhookUrl.php`](../app/Rules/SafeWebhookUrl.php) · [`StoreWebhookEndpointRequest.php`](../app/Http/Requests/StoreWebhookEndpointRequest.php) · [`UpdateWebhookEndpointRequest.php`](../app/Http/Requests/UpdateWebhookEndpointRequest.php) · [`webhooks-tab.blade.php`](../resources/views/admin/integrations/partials/webhooks-tab.blade.php) | Memasang rule `SafeWebhookUrl` pada aksi tambah dan ubah endpoint webhook di `/admin/integrations`, sehingga URL berbahaya langsung ditolak sebelum tersimpan ke tabel `webhook_endpoints`. |
+| **3. Guard Runtime & Anti-Redirect** | [`PurchaseOrderWebhookService.php`](../app/Services/PurchaseOrderWebhookService.php) · [`SendPurchaseOrderWebhook.php`](../app/Jobs/SendPurchaseOrderWebhook.php) | • `deliver()` memvalidasi ulang URL + resolusi DNS tepat sebelum pengiriman HTTP keluar.<br>• Menonaktifkan redirect otomatis (`withoutRedirecting()`) dan menolak respons `HTTP 3xx` agar tidak bisa dibelokkan ke IP internal lewat *HTTP Redirect Bypass*.<br>• Pelanggaran SSRF atau penolakan redirect ditandai sebagai `STATUS_FAILED` permanen dan dihentikan langsung di `SendPurchaseOrderWebhook::handle()` tanpa memicu *retry storm* (error jaringan sementara seperti `503` tetap di-retry dengan jeda `10s → 60s → 300s`). |
+| **4. Konfigurasi Aman Bawaan** | [`config/services.php`](../config/services.php) · [`.env.example`](../.env.example) | Proteksi aktif secara default (`WEBHOOK_ALLOW_PRIVATE_TARGETS=false`, `WEBHOOK_ALLOW_REDIRECTS=false`), sambil menyediakan whitelist spesifik `WEBHOOK_ALLOWED_HOSTS` apabila integrasi perlu terhubung ke host internal terpercaya tanpa mematikan proteksi global. |
+
+### 6.3 Retensi & Pruning Otomatis Log `webhook_deliveries`
+
+Untuk mencegah tabel `webhook_deliveries` membengkak di produksi sekaligus menjaga keandalan antrean yang masih berjalan:
+- **Perintah Artisan:** [`app/Console/Commands/PruneWebhookDeliveriesCommand.php`](../app/Console/Commands/PruneWebhookDeliveriesCommand.php) (`php artisan webhooks:prune-deliveries`) dengan masa retensi default **30 hari** (`WEBHOOK_DELIVERIES_RETENTION_DAYS=30`).
+- **Opsi Operasional Aman:** Mendukung `--days=<n>` (validasi bilangan bulat positif), `--dry-run` (simulasi jumlah baris tanpa menghapus), dan `--include-active` (secara default **hanya menghapus status terminal** `succeeded` dan `failed` agar pengiriman `pending`/`retrying` tetap terlindungi).
+- **Batch Delete Ramah Database:** Menghapus per **500 ID** berbasis composite index `idx_webhook_deliveries_status_created` agar tidak menimbulkan *table lock* berkepanjangan.
+- **Penjadwalan Otomatis & Monitoring:** Didaftarkan pada [`routes/console.php`](../routes/console.php) untuk berjalan otomatis setiap hari pukul **`02:30`** (`withoutOverlapping()`) dan tercantum di metrik `scheduled_tasks` pada [`SystemHealthService.php`](../app/Services/SystemHealthService.php).
+
+### 6.4 Hasil Verifikasi Pengujian Otomatis (2 Desember 2026)
+
+```text
+========================================================================================
+       HASIL VERIFIKASI HARDENING SSRF WEBHOOK & PRUNING LOG (2 DESEMBER 2026)
+========================================================================================
+  Webhook & SSRF Suite : 4 files (SSRF/Pruning, PO Webhook, Async Queue, Admin Center)
+                         -> OK (14 tests, 249 assertions)
+  Uji Regresi Penuh    : php vendor/bin/phpunit --do-not-cache-result
+                         -> OK (609 tests, 7.053 assertions)
+  Code Style (PSR-12)  : php vendor/bin/pint --test --format=json --cache-file=nul
+                         -> {"tool":"pint","result":"passed"}
+  Task Scheduler       : php artisan schedule:list
+                         -> 30 2 * * * php artisan webhooks:prune-deliveries (REGISTERED)
+  Bootstrap Cache      : php artisan config:cache & route:cache -> PASSED
+========================================================================================
+```
+
+---
+
+## 7. Daftar Referensi & Pustaka Teknis
 
 Seluruh penyusunan teori dan arsitektur pada laporan ini merujuk kepada standar ilmiah dan dokumentasi teknis resmi berikut:
 
@@ -490,3 +569,4 @@ Seluruh penyusunan teori dan arsitektur pada laporan ini merujuk kepada standar 
 6. **Laravel Official Documentation (v12.x).** *Eloquent API Resources*, *Laravel Sanctum*, & *Error Handling / Exception Rendering*. <https://laravel.com/docs/12.x>
 7. **OpenAPI Initiative.** *OpenAPI Specification v3.0.3*. <https://spec.openapis.org/oas/v3.0.3>
 8. **SmartBear Software.** *Swagger UI Documentation & Distribution*. <https://swagger.io/tools/swagger-ui/>
+9. **OWASP Foundation (2023).** *OWASP API7:2023 — Server Side Request Forgery (SSRF)*. <https://owasp.org/API-Security/editions/2023/en/0xa7-server-side-request-forgery/>

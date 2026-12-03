@@ -383,10 +383,11 @@ class SystemHealthService
                     'system:heartbeat (every minute)',
                     'po:check-overdue --notify (08:00 daily)',
                     'sanctum:prune-expired --hours=24 (daily)',
+                    'webhooks:prune-deliveries (02:30 daily)',
                 ],
             ],
             'recommendation' => $status === 'healthy'
-                ? 'Task scheduler berjalan normal dan tugas terjadwal (PO overdue & prune token) aktif.'
+                ? 'Task scheduler berjalan normal dan tugas terjadwal (PO overdue, prune token, & prune log webhook) aktif.'
                 : 'Jalankan container/proses scheduler (php artisan schedule:work atau cron * * * * * php artisan schedule:run).',
         ];
     }
