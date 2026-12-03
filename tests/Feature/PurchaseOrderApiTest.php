@@ -150,7 +150,9 @@ class PurchaseOrderApiTest extends TestCase
             ->postJson('/api/purchase-orders', $payload);
 
         $response->assertCreated()
-            ->assertJsonPath('data.total_biaya', 2600000)
+            ->assertJsonPath('data.total_biaya', null)
+            ->assertJsonPath('data.items.0.harga_satuan', null)
+            ->assertJsonPath('data.items.0.subtotal', null)
             ->assertJsonPath('data.status.value', 'draft')
             ->assertJsonPath('data.supplier.nama_supplier', $this->supplier->nama_supplier)
             ->assertJsonCount(2, 'data.items');
@@ -161,6 +163,13 @@ class PurchaseOrderApiTest extends TestCase
             'total_biaya' => 2600000,
             'created_by' => $this->staff->id,
         ]);
+
+        $this->app['auth']->forgetGuards();
+        $this->app['auth']->shouldUse('web');
+        $this->actingAs($this->manager, 'web')
+            ->getJson("/api/purchase-orders/{$response->json('data.id')}")
+            ->assertOk()
+            ->assertJsonPath('data.total_biaya', 2600000);
     }
 
     public function test_api_show_returns_full_resource_with_items(): void

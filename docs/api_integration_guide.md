@@ -15,7 +15,7 @@
 | **Portal Interaktif (Swagger UI)** | [`/docs/api`](/docs/api) *(contoh lokal: `http://127.0.0.1:8000/docs/api`)* | Membaca kontrak endpoint dan mencoba request langsung (*Try it out*). |
 | **Spesifikasi OpenAPI 3.0.3** | [`docs/openapi.yaml`](./openapi.yaml) · Rute publik: [`/docs/openapi.yaml`](/docs/openapi.yaml) | Kontrak mesin standar OpenAPI 3.0.3 (YAML) untuk Swagger UI, Postman, atau *code generator*. |
 | **Endpoint Status Layanan** | `GET /api/v1/status` | Pemeriksaan kesehatan layanan & penemuan tautan dokumentasi (*HATEOAS*). |
-| **Postman Collection v2.1** | [`docs/postman/LogistikKu_API_v1.postman_collection.json`](./postman/LogistikKu_API_v1.postman_collection.json) | 16 skenario pengujian otomatis lengkap dengan skrip `pm.test(...)`. |
+| **Postman Collection v2.1** | [`docs/postman/LogistikKu_API_v1.postman_collection.json`](./postman/LogistikKu_API_v1.postman_collection.json) | 38 request dalam 6 folder (78 assertion otomatis `pm.test(...)`) yang mencakup 100% seluruh 24 rute / 26 operasi API v1 serta skenario negatif OWASP. |
 | **Postman Environment Lokal** | [`docs/postman/LogistikKu_Local.postman_environment.json`](./postman/LogistikKu_Local.postman_environment.json) | Variabel environment siap pakai untuk pengujian lokal (`base_url`, `bearer_token`, dll.). |
 | **Pusat Integrasi & API Admin** | [`/admin/integrations`](/admin/integrations) *(khusus Admin)* | Manajemen UI endpoint Outbound Webhook (`webhook_endpoints`), log delivery + retry (`webhook_deliveries`), dan Sanctum API Token. |
 | **Dokumen Arsitektur Teknis** | [`docs/arsitektur_rest_api.md`](./arsitektur_rest_api.md) | Penjelasan keputusan desain REST, RMM Level 2–3, Async Webhook, dan *Defense in Depth*. |
@@ -149,8 +149,8 @@ Jika klien mencoba meminta *ability* yang tidak dimiliki oleh role user tersebut
    - Pada `POST /api/v1/stok/adjust`, selalu sertakan `reference_number` unik dari dokumen sumber (misal `DO-2026-0012`). Jika terjadi timeout dan klien mengirim ulang payload yang sama, server mengembalikan `409 CONFLICT` alih-alih menggandakan mutasi stok.
    - Pada `POST /api/v1/stok/transfer`, kirimkan `reference_number` unik atau biarkan server membangkitkan otomatis (`TRF-YYYYMMDD-XXXXXX`).
    - Pada `POST /api/v1/purchase-orders/{purchaseOrder}/receive`, selalu sertakan `receipt_token` unik per aksi penerimaan barang.
-3. **Data Masking (OWASP API3):**
-   - Field `harga_beli` pada `/api/v1/barang` otomatis bernilai `null` jika diakses menggunakan token ber-role `staff` (hanya `admin` dan `manager` yang melihat nilai HPP/harga beli).
+3. **Data Masking (OWASP API3 & *Blind Receiving*):**
+   - Field `harga_beli` pada `/api/v1/barang`, `unit_cost` pada `/api/v1/stok/*`, serta `total_biaya`, `harga_satuan`, dan `subtotal` pada `/api/v1/purchase-orders` otomatis bernilai `null` jika diakses menggunakan token ber-role `staff` (selaras dengan kebijakan *Blind Receiving*; hanya `admin` dan `manager` yang melihat nilai finansial).
    - Objek `creator` dan `approver` pada `/api/v1/purchase-orders` hanya menampilkan `id`, `name`, dan `role` tanpa alamat `email` internal pegawai.
 4. **Paginasi & Pengurutan Aman:**
    - Endpoint daftar (`GET /api/v1/barang` dan `GET /api/v1/purchase-orders`) mendukung `page` (default `1`) dan `per_page` (default `15`, maksimal `100`), serta mengembalikan tautan HATEOAS pada `meta.links` (`first`, `last`, `prev`, `next`).

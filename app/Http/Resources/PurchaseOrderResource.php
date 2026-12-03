@@ -20,6 +20,7 @@ class PurchaseOrderResource extends JsonResource
     public function toArray(Request $request): array
     {
         $user = $request->user();
+        $canViewFinancials = $user === null || $user->canViewFinancials();
         $stateMachine = app(PurchaseOrderStateMachine::class);
 
         $availableTransitions = $user
@@ -47,7 +48,7 @@ class PurchaseOrderResource extends JsonResource
             ],
             'tanggal_pesan' => $this->resource->tanggal_pesan?->format('Y-m-d'),
             'estimasi_tiba' => $this->resource->estimasi_tiba?->format('Y-m-d'),
-            'total_biaya' => (float) $this->resource->total_biaya,
+            'total_biaya' => $canViewFinancials ? (float) $this->resource->total_biaya : null,
             'catatan' => $this->resource->catatan,
             'supplier' => $this->whenLoaded('supplier', function () {
                 return [

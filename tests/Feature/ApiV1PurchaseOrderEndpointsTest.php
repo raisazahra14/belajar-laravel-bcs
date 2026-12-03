@@ -242,17 +242,37 @@ class ApiV1PurchaseOrderEndpointsTest extends TestCase
             ->assertHeader('Location')
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.status.value', 'draft')
-            ->assertJsonPath('data.total_biaya', 3000000)
+            ->assertJsonPath('data.total_biaya', null)
+            ->assertJsonPath('data.items.0.harga_satuan', null)
+            ->assertJsonPath('data.items.0.subtotal', null)
             ->assertJsonCount(2, 'data.items');
 
         $poId = (int) $storeResponse->json('data.id');
         $this->assertStringEndsWith("/api/v1/purchase-orders/{$poId}", (string) $storeResponse->headers->get('Location'));
+        $this->assertDatabaseHas('purchase_orders', [
+            'id' => $poId,
+            'total_biaya' => 3000000,
+        ]);
 
         $this->withToken($token)
             ->getJson("/api/v1/purchase-orders/{$poId}")
             ->assertOk()
             ->assertJsonPath('data.id', $poId)
+            ->assertJsonPath('data.total_biaya', null)
+            ->assertJsonPath('data.items.0.harga_satuan', null)
+            ->assertJsonPath('data.items.0.subtotal', null)
             ->assertJsonPath('data.items.0.barang.kode_barang', 'BRG-PO-001');
+
+        $this->app['auth']->forgetGuards();
+        $managerToken = $this->manager->createToken('procurement-reviewer')->plainTextToken;
+
+        $this->withToken($managerToken)
+            ->getJson("/api/v1/purchase-orders/{$poId}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $poId)
+            ->assertJsonPath('data.total_biaya', 3000000)
+            ->assertJsonPath('data.items.0.harga_satuan', 850000)
+            ->assertJsonPath('data.items.0.subtotal', 2550000);
 
         $this->withToken($token)
             ->getJson('/api/v1/purchase-orders/999999')

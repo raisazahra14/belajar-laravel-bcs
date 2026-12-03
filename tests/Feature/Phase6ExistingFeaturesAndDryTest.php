@@ -263,7 +263,11 @@ class Phase6ExistingFeaturesAndDryTest extends TestCase
                 ['barang_id' => $barang->id, 'jumlah_pesan' => 6, 'harga_satuan' => 300000],
             ],
         ]);
-        $updateRes->assertOk()->assertJsonPath('data.total_biaya', 1800000);
+        $updateRes->assertOk()->assertJsonPath('data.total_biaya', null);
+        $this->assertDatabaseHas('purchase_orders', [
+            'id' => $poId,
+            'total_biaya' => 1800000,
+        ]);
 
         // 3. Submit -> Withdraw -> Submit
         $this->withToken($staffToken)->postJson("/api/v1/purchase-orders/{$poId}/submit")
@@ -304,7 +308,8 @@ class Phase6ExistingFeaturesAndDryTest extends TestCase
         $this->app['auth']->forgetGuards();
         $this->withToken($adminToken)->postJson("/api/v1/purchase-orders/{$poId}/approve")
             ->assertOk()
-            ->assertJsonPath('data.status.value', 'approved');
+            ->assertJsonPath('data.status.value', 'approved')
+            ->assertJsonPath('data.total_biaya', 1800000);
 
         // 7. Cancel an APPROVED PO (verifies isCancellable & cancel endpoint + Maker-Checker on Manager's own PO)
         $this->app['auth']->forgetGuards();

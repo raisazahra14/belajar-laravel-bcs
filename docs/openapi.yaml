@@ -13,7 +13,7 @@ info:
     - **Header Standar:** Seluruh respon menyertakan `X-API-Version: v1.0`, `X-Content-Type-Options: nosniff`, dan `X-Frame-Options: DENY`.
     - **Rate Limiting:** Maksimum **60 request/menit** per user/IP (`429 TOO_MANY_REQUESTS` + header `Retry-After`) serta proteksi *brute-force* login (**5 percobaan gagal per 60 detik**).
     - **Idempotency & Concurrency Guard:** Mendukung `reference_number` pada mutasi/transfer stok serta `receipt_token` pada penerimaan barang PO (`409 CONFLICT` jika duplikat atau deadlock).
-    - **Data Masking (OWASP API3):** Field `harga_beli` barang disamarkan menjadi `null` untuk role `staff`, sedangkan email internal pegawai (`creator`/`approver`) tidak diekspos pada respon Purchase Order.
+    - **Data Masking (OWASP API3):** Field `harga_beli` barang, `unit_cost` mutasi stok, serta `total_biaya`, `harga_satuan`, dan `subtotal` Purchase Order disamarkan menjadi `null` untuk role `staff` (*Blind Receiving*), sedangkan email internal pegawai (`creator`/`approver`) tidak diekspos pada respon Purchase Order.
 
     Untuk panduan langkah demi langkah dan contoh kode (cURL, Python `requests`, JavaScript `fetch`/`axios`), lihat `docs/api_integration_guide.md`.
   contact:
@@ -2568,6 +2568,8 @@ components:
             harga_beli:
               type: "number"
               format: "double"
+              nullable: true
+              description: "Disamarkan menjadi null untuk role staff (Blind Receiving)."
               example: 1850000
         jumlah_pesan:
           type: "integer"
@@ -2581,10 +2583,14 @@ components:
         harga_satuan:
           type: "number"
           format: "double"
+          nullable: true
+          description: "Disamarkan menjadi null untuk role staff (Blind Receiving)."
           example: 250000
         subtotal:
           type: "number"
           format: "double"
+          nullable: true
+          description: "Disamarkan menjadi null untuk role staff (Blind Receiving)."
           example: 1250000
         is_complete:
           type: "boolean"
@@ -2636,6 +2642,8 @@ components:
         total_biaya:
           type: "number"
           format: "double"
+          nullable: true
+          description: "Disamarkan menjadi null untuk role staff (Blind Receiving)."
           example: 1250000
         catatan:
           type: "string"

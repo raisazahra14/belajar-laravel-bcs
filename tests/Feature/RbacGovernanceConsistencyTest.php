@@ -298,5 +298,37 @@ class RbacGovernanceConsistencyTest extends TestCase
             ->assertSee('Nilai Pengadaan')
             ->assertSee('Analitik Performa')
             ->assertSee('7.500.000');
+
+        // 7. RESTful API v1 & Web JSON Content Negotiation PO Blind Receiving
+        $staffToken = $this->staff->createToken('staff-blind', User::apiAbilitiesForRole('staff'))->plainTextToken;
+        $this->app['auth']->forgetGuards();
+
+        $this->withToken($staffToken)
+            ->getJson("/api/v1/purchase-orders/{$this->po->id}")
+            ->assertOk()
+            ->assertJsonPath('data.total_biaya', null)
+            ->assertJsonPath('data.items.0.harga_satuan', null)
+            ->assertJsonPath('data.items.0.subtotal', null)
+            ->assertJsonPath('data.items.0.barang.harga_beli', null);
+
+        $managerToken = $this->manager->createToken('manager-audit', User::apiAbilitiesForRole('manager'))->plainTextToken;
+        $this->app['auth']->forgetGuards();
+
+        $this->withToken($managerToken)
+            ->getJson("/api/v1/purchase-orders/{$this->po->id}")
+            ->assertOk()
+            ->assertJsonPath('data.total_biaya', 7500000)
+            ->assertJsonPath('data.items.0.harga_satuan', 1500000)
+            ->assertJsonPath('data.items.0.subtotal', 7500000)
+            ->assertJsonPath('data.items.0.barang.harga_beli', 1500000);
+
+        $this->withoutToken();
+        $this->app['auth']->forgetGuards();
+        $this->app['auth']->shouldUse('web');
+
+        $this->actingAs($this->staff, 'web')
+            ->getJson(route('purchase-orders.show', $this->po))
+            ->assertOk()
+            ->assertJsonPath('data.total_biaya', null);
     }
 }

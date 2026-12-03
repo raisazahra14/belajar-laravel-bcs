@@ -239,6 +239,14 @@ class ApiEndpointsSecurityTest extends TestCase
             'approved_by' => $this->manager->id,
         ]);
 
+        $po->items()->create([
+            'barang_id' => $this->barang->id,
+            'jumlah_pesan' => 2,
+            'jumlah_diterima' => 0,
+            'harga_satuan' => 12500000,
+            'subtotal' => 25000000,
+        ]);
+
         // 1. Staff mengakses daftar & detail barang -> harga_beli di-masking menjadi null
         $staffToken = $this->staff->createToken('staff-pos', User::apiAbilitiesForRole('staff'))->plainTextToken;
 
@@ -249,17 +257,20 @@ class ApiEndpointsSecurityTest extends TestCase
             ->assertJsonPath('data.id', $this->barang->id)
             ->assertJsonPath('data.harga_beli', null);
 
-        // 2. Detail Purchase Order tidak membocorkan email internal creator maupun approver
+        // 2. Detail Purchase Order menyembunyikan email internal creator/approver dan menyamarkan biaya PO untuk staff
         $poResponse = $this->withToken($staffToken)
             ->getJson("/api/v1/purchase-orders/{$po->id}");
 
         $poResponse->assertOk()
+            ->assertJsonPath('data.total_biaya', null)
+            ->assertJsonPath('data.items.0.harga_satuan', null)
+            ->assertJsonPath('data.items.0.subtotal', null)
             ->assertJsonPath('data.creator.name', $this->staff->name)
             ->assertJsonMissingPath('data.creator.email')
             ->assertJsonPath('data.approver.name', $this->manager->name)
             ->assertJsonMissingPath('data.approver.email');
 
-        // 3. Admin/Manager tetap dapat melihat harga_beli barang secara utuh
+        // 3. Admin/Manager tetap dapat melihat harga_beli barang dan nilai finansial PO secara utuh
         $this->app['auth']->forgetGuards();
         $managerToken = $this->manager->createToken('mgr-erp', User::apiAbilitiesForRole('manager'))->plainTextToken;
 
@@ -267,6 +278,13 @@ class ApiEndpointsSecurityTest extends TestCase
             ->getJson("/api/v1/barang/{$this->barang->id}")
             ->assertOk()
             ->assertJsonPath('data.harga_beli', 12500000);
+
+        $this->withToken($managerToken)
+            ->getJson("/api/v1/purchase-orders/{$po->id}")
+            ->assertOk()
+            ->assertJsonPath('data.total_biaya', 25000000)
+            ->assertJsonPath('data.items.0.harga_satuan', 12500000)
+            ->assertJsonPath('data.items.0.subtotal', 25000000);
     }
 
     public function test_cors_config_and_postman_collection_artifacts_meet_week3_specifications(): void

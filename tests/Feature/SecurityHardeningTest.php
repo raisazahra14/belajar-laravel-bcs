@@ -264,10 +264,13 @@ class SecurityHardeningTest extends TestCase
         $staffToken = $this->staff->createToken('staff-api', User::apiAbilitiesForRole('staff'))->plainTextToken;
         $managerToken = $this->manager->createToken('manager-api', User::apiAbilitiesForRole('manager'))->plainTextToken;
 
-        // 1. Staff melihat PO -> items.0.barang.harga_beli disamarkan null, warehouse.lokasi & alamat terisi
+        // 1. Staff melihat PO -> seluruh nilai finansial PO (total_biaya, harga_satuan, subtotal, harga_beli) disamarkan null, warehouse.lokasi & alamat terisi
         $this->withToken($staffToken)
             ->getJson("/api/v1/purchase-orders/{$po->id}")
             ->assertOk()
+            ->assertJsonPath('data.total_biaya', null)
+            ->assertJsonPath('data.items.0.harga_satuan', null)
+            ->assertJsonPath('data.items.0.subtotal', null)
             ->assertJsonPath('data.items.0.barang.harga_beli', null)
             ->assertJsonPath('data.warehouse.lokasi', $this->warehouseA->alamat)
             ->assertJsonPath('data.warehouse.alamat', $this->warehouseA->alamat);
@@ -303,6 +306,9 @@ class SecurityHardeningTest extends TestCase
         $this->withToken($managerToken)
             ->getJson("/api/v1/purchase-orders/{$po->id}")
             ->assertOk()
+            ->assertJsonPath('data.total_biaya', 5000000)
+            ->assertJsonPath('data.items.0.harga_satuan', 2500000)
+            ->assertJsonPath('data.items.0.subtotal', 5000000)
             ->assertJsonPath('data.items.0.barang.harga_beli', 2500000);
 
         $this->withToken($managerToken)
